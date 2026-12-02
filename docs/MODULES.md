@@ -33,7 +33,8 @@
 | [`core/db/__init__.py`](../core/db/__init__.py) | Реэкспорт `Base` и всех 9 ORM-моделей. | `__all__` |
 | [`core/db/models.py`](../core/db/models.py) | Декларативные ORM-модели SQLAlchemy 2.0 и композитные индексы БД. | `Base`, `User`, `SemesterSettings`, `Feedback`, `ScheduleChangeLog`, `FailedMessage`, `SubscriptionFilterSetting`, `RequiredChannel`, `UserLessonRule`, `GroupChat` |
 | [`core/db/migrate.py`](../core/db/migrate.py) | Программный запуск `alembic upgrade head` и проверка актуальности ревизии схемы на старте. | `run_migrations`, `assert_schema_current` |
-| [`core/db/backups.py`](../core/db/backups.py) | Создание SQL-дампов (`pg_dump`), восстановление (`psql` + миграции), санитизация дампов (защита от `psql` meta-команд), gzip-сжатие и защищённая от gzip-бомб распаковка. | `BackupError`, `DatabaseConnectionInfo`, `create_db_backup`, `restore_db_backup`, `compress_file_gzip`, `maybe_decompress_gzip` |
+| [`core/db/backups.py`](../core/db/backups.py) | Создание SQL-дампов (`pg_dump`), восстановление (`psql` + миграции), потоковая санитизация дампов с разбором SQL-комментариев/строк (защита от всех `psql` meta-команд), маскирование кредов, gzip-сжатие и защищённая от gzip-бомб распаковка (`0o600`). | `BackupError`, `DatabaseConnectionInfo`, `create_db_backup`, `restore_db_backup`, `compress_file_gzip`, `maybe_decompress_gzip` |
+| [`migrations/env.py`](../migrations/env.py) | Конфигурация Alembic с безопасным экранированием `%` в `DATABASE_URL` и сборкой fallback-URL через `URL.create(...)`. | `run_migrations_offline`, `run_migrations_online` |
 
 ### 2.3. Доменная логика расписания, календаря и экспорта
 
@@ -97,9 +98,9 @@
 
 | Модуль | Назначение | Ключевые символы |
 |---|---|---|
-| [`bot/handlers/feedback_reply_handler.py`](../bot/handlers/feedback_reply_handler.py) | Ответы администраторов на обращения пользователей из чата `FEEDBACK_CHAT_ID` с фиксацией статуса в БД. | `feedback_reply_router`, `handle_feedback_reply` |
-| [`bot/handlers/group_chat_router.py`](../bot/handlers/group_chat_router.py) | Режим рассылок в групповых чатах: приветствие, миграция супергрупп, команда `/group`, inline-переключатели настроек. | `group_chat_router`, `on_bot_group_membership_changed`, `on_group_migrated`, `on_group_command`, `on_group_config_callback` |
-| [`bot/handlers/inline_handlers.py`](../bot/handlers/inline_handlers.py) | Inline-режим (`@bot <группа|преподаватель> <день>`) с парсингом дней на RU/EN/ZH и fuzzy-подсказками. | `parse_day_from_query`, `inline_query_handler` |
+| [`bot/handlers/feedback_reply_handler.py`](../bot/handlers/feedback_reply_handler.py) | Ответы администраторов на обращения пользователей из чата `FEEDBACK_CHAT_ID` с fail-closed проверкой `ADMIN_IDS`, защитой от подмены `user_id` через `full_name` и фиксацией статуса в БД. | `feedback_reply_router`, `handle_feedback_reply` |
+| [`bot/handlers/group_chat_router.py`](../bot/handlers/group_chat_router.py) | Режим рассылок в групповых чатах: приветствие, миграция супергрупп, команда `/group` (включая анонимных админов), Python 3.13-совместимое извлечение `ChatMemberStatus` и inline-переключатели настроек. | `group_chat_router`, `on_bot_group_membership_changed`, `on_group_migrated`, `on_group_command`, `on_group_config_callback` |
+| [`bot/handlers/inline_handlers.py`](../bot/handlers/inline_handlers.py) | Inline-режим (`@bot <группа|преподаватель> <день>`) с парсингом дней на RU/EN/ZH, fuzzy-подсказками, хэшированием длинных UTF-8 ID (`_safe_result_id`) и `parse_mode=None` для plain-text ответов. | `parse_day_from_query`, `_safe_result_id`, `inline_query_handler` |
 
 ### 3.3. Диалоги (`bot/dialogs/`)
 
@@ -108,7 +109,7 @@
 | [`bot/dialogs/states.py`](../bot/dialogs/states.py) | FSM-группы состояний всех диалогов. | `MainMenu`, `Schedule`, `SettingsMenu`, `FindMenu`, `About`, `Feedback`, `Admin` |
 | [`bot/dialogs/constants.py`](../bot/dialogs/constants.py) | Перечисления ключей `dialog_data` и идентификаторов виджетов. | `DialogDataKeys`, `WidgetIds` |
 | [`bot/dialogs/main_menu.py`](../bot/dialogs/main_menu.py) | Онбординг: выбор языка, роли (студент/преподаватель), ввод группы/ФИО с fuzzy-подсказками. | `dialog` (`main_menu_dialog`) |
-| [`bot/dialogs/schedule_view.py`](../bot/dialogs/schedule_view.py) | Основной экран расписания: навигация по дням, картинка на неделю, выдача оригинала (по подписке), текстовая неделя, `.ics`-экспорт, персональные правила (`customize`). | `schedule_dialog`, `on_send_original_file_callback`, `on_check_subscription_callback`, `on_inline_back` |
+| [`bot/dialogs/schedule_view.py`](../bot/dialogs/schedule_view.py) | Основной экран расписания: навигация по дням, картинка на неделю, выдача оригинала (по подписке), текстовая неделя, `.ics`-экспорт, персональные правила (`customize`), URL-кнопка ГОСТ-отчёта (только для студентов). | `schedule_dialog`, `on_send_original_file_callback`, `on_check_subscription_callback`, `on_inline_back` |
 | [`bot/dialogs/settings_menu.py`](../bot/dialogs/settings_menu.py) | Настройки уведомлений, времени утренней/вечерней сводки и напоминаний, языка, роли и визуальной темы. | `settings_dialog` |
 | [`bot/dialogs/find_menu.py`](../bot/dialogs/find_menu.py) | Поиск по группам, преподавателям, аудиториям и история поиска. | `find_dialog` |
 | [`bot/dialogs/about_menu.py`](../bot/dialogs/about_menu.py) | 5-страничный интерактивный туториал со скриншотами (`/about`). | `about_dialog` |

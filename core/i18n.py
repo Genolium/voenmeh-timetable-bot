@@ -13,9 +13,12 @@ from typing import Any, Dict
 logger = logging.getLogger(__name__)
 
 
+_DEFAULT_LOCALES_DIR = Path(__file__).resolve().parent.parent / "locales"
+
+
 class I18n:
-    def __init__(self, locales_dir: str = "locales", default_lang: str = "ru"):
-        self.locales_dir = Path(locales_dir)
+    def __init__(self, locales_dir: str | Path | None = None, default_lang: str = "ru"):
+        self.locales_dir = Path(locales_dir) if locales_dir is not None else _DEFAULT_LOCALES_DIR
         self.default_lang = default_lang
         self.translations: Dict[str, Dict[str, Any]] = {}
         self.available_locales = ["ru", "en", "zh"]
@@ -26,7 +29,6 @@ class I18n:
         """Загружает (или перезагружает) файлы переводов."""
         if not self.locales_dir.exists():
             logger.warning(f"Locales directory not found: {self.locales_dir}")
-            # Создаем директорию, если её нет
             os.makedirs(self.locales_dir, exist_ok=True)
             return
 
@@ -35,8 +37,12 @@ class I18n:
             if file_path.exists():
                 try:
                     with open(file_path, "r", encoding="utf-8") as f:
-                        self.translations[lang] = json.load(f)
-                    logger.info(f"Loaded locale: {lang}")
+                        loaded = json.load(f)
+                    if isinstance(loaded, dict):
+                        self.translations[lang] = loaded
+                        logger.info(f"Loaded locale: {lang}")
+                    else:
+                        logger.error(f"Locale {lang} JSON root must be a dict")
                 except Exception as e:
                     logger.error(f"Failed to load locale {lang}: {e}")
             else:

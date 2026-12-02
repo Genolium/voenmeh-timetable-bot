@@ -1,5 +1,5 @@
 import logging
-from datetime import date, datetime
+from datetime import date
 from typing import Optional, Tuple
 
 from sqlalchemy import func, select, update

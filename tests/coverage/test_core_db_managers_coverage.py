@@ -27,11 +27,15 @@ class _Scalars:
 
 
 class _Result:
-    def __init__(self, scalar=None, items=None, rowcount=1, rows=None):
+    def __init__(self, scalar=None, items=None, rowcount=1, rows=None, one_row=None):
         self._scalar = scalar
         self._items = list(items) if items is not None else []
         self.rowcount = rowcount
         self._rows = rows
+        self._one_row = one_row
+
+    def one(self):
+        return self._one_row
 
     def scalar(self):
         return self._scalar
@@ -131,13 +135,9 @@ async def test_feedback_delete():
 
 @pytest.mark.asyncio
 async def test_feedback_stats():
-    session = _make_session(
-        [
-            _Result(scalar=3),
-            _Result(scalar=1),
-            _Result(scalar=2),
-        ]
-    )
+    from types import SimpleNamespace
+
+    session = _make_session([_Result(one_row=SimpleNamespace(total=3, unanswered=1, recent=2))])
     manager = FeedbackManager(_make_factory(session))
     stats = await manager.get_feedback_stats()
     assert stats == {"total": 3, "unanswered": 1, "answered": 2, "recent_7_days": 2}

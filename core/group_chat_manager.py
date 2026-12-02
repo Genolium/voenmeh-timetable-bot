@@ -57,7 +57,7 @@ class GroupChatManager:
             return cast(GroupChat, chat)
 
     async def set_target_group(self, chat_id: int, target_group: str, *, title: str | None = None) -> GroupChat:
-        norm = target_group.upper()
+        norm = target_group.strip().upper()[:100]
         async with self.session_factory() as session:
             chat = await session.get(GroupChat, chat_id)
             if chat:

@@ -6,7 +6,6 @@
 import asyncio
 import logging
 import os
-import subprocess
 import time
 from typing import Any, Dict
 
@@ -26,42 +25,44 @@ class SystemMonitor:
         self.management_url = os.getenv("RABBITMQ_MANAGEMENT_URL", "http://rabbitmq:15672")
         self.check_interval = 30  # секунды
 
+    def _collect_system_stats_sync(self) -> Dict[str, Any]:
+        cpu_percent = psutil.cpu_percent(interval=1)
+        memory = psutil.virtual_memory()
+        disk = psutil.disk_usage("/")
+
+        python_processes = []
+        for proc in psutil.process_iter(["pid", "name", "cpu_percent", "memory_percent", "cmdline"]):
+            try:
+                name = proc.info.get("name") or ""
+                if "python" in name.lower():
+                    cmdline = " ".join(proc.info.get("cmdline") or [])
+                    if "main.py" in cmdline or "dramatiq" in cmdline:
+                        python_processes.append(
+                            {
+                                "pid": proc.info["pid"],
+                                "name": name,
+                                "cpu": proc.info.get("cpu_percent") or 0.0,
+                                "memory": proc.info.get("memory_percent") or 0.0,
+                                "cmdline": cmdline[:100] + "..." if len(cmdline) > 100 else cmdline,
+                            }
+                        )
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+
+        return {
+            "cpu_percent": cpu_percent,
+            "memory_percent": memory.percent,
+            "memory_used": memory.used // 1024 // 1024,  # MB
+            "memory_total": memory.total // 1024 // 1024,  # MB
+            "disk_percent": disk.percent,
+            "python_processes": python_processes,
+            "process_count": len(python_processes),
+        }
+
     async def get_system_stats(self) -> Dict[str, Any]:
         """Получает статистику системы"""
         try:
-            # CPU и память
-            cpu_percent = psutil.cpu_percent(interval=1)
-            memory = psutil.virtual_memory()
-            disk = psutil.disk_usage("/")
-
-            # Процессы Python (бот, worker)
-            python_processes = []
-            for proc in psutil.process_iter(["pid", "name", "cpu_percent", "memory_percent", "cmdline"]):
-                try:
-                    if "python" in proc.info["name"].lower():
-                        cmdline = " ".join(proc.info["cmdline"] or [])
-                        if "main.py" in cmdline or "dramatiq" in cmdline:
-                            python_processes.append(
-                                {
-                                    "pid": proc.info["pid"],
-                                    "name": proc.info["name"],
-                                    "cpu": proc.info["cpu_percent"],
-                                    "memory": proc.info["memory_percent"],
-                                    "cmdline": cmdline[:100] + "..." if len(cmdline) > 100 else cmdline,
-                                }
-                            )
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    continue
-
-            return {
-                "cpu_percent": cpu_percent,
-                "memory_percent": memory.percent,
-                "memory_used": memory.used // 1024 // 1024,  # MB
-                "memory_total": memory.total // 1024 // 1024,  # MB
-                "disk_percent": disk.percent,
-                "python_processes": python_processes,
-                "process_count": len(python_processes),
-            }
+            return await asyncio.to_thread(self._collect_system_stats_sync)
         except Exception as e:
             logger.error(f"Ошибка получения статистики системы: {e}")
             return {}
@@ -76,7 +77,7 @@ class SystemMonitor:
 
     async def check_redis_health(self) -> bool:
         """Проверяет состояние Redis"""
-        redis = Redis.from_url(self.redis_url)
+        redis = Redis.from_url(self.redis_url, socket_connect_timeout=5, socket_timeout=5)
         try:
             await redis.ping()
             return True
@@ -134,9 +135,10 @@ class SystemMonitor:
                 try:
                     if proc.info["pid"] == my_pid:
                         continue
-                    name = (proc.info["name"] or "").lower()
-                    cpu = proc.info["cpu_percent"] or 0.0
-                    if "python" in name and cpu > 80 and time.time() - proc.info["create_time"] > 1800:
+                    name = (proc.info.get("name") or "").lower()
+                    cpu = proc.info.get("cpu_percent") or 0.0
+                    create_time = proc.info.get("create_time")
+                    if "python" in name and cpu > 80 and create_time is not None and time.time() - create_time > 1800:
                         logger.warning(
                             f"Обнаружен процесс с высокой нагрузкой CPU={cpu}% (PID={proc.info['pid']}); "
                             "автоматический SIGKILL отключён в целях безопасности."

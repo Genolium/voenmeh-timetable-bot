@@ -179,7 +179,7 @@ class TestTasks:
         week_schedule = {"ПОНЕДЕЛЬНИК": [{"subject": "Test", "time": "9:00-10:30"}]}
 
         with patch("bot.tasks.BOT_INSTANCE", mock_bot):
-            with patch("bot.tasks.generate_schedule_image") as mock_generate:
+            with patch("core.image_service.generate_schedule_image") as mock_generate:
                 with patch("bot.tasks.ImageCacheManager") as mock_cache_manager:
                     with patch("pathlib.Path") as mock_path:
                         with patch("bot.tasks._send_error_message") as mock_send_error:

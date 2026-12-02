@@ -7,6 +7,7 @@ import re
 import sys
 import tempfile
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -44,10 +45,12 @@ _SAFE_ENV_KEYS = (
 )
 _COPY_STDIN_RE = re.compile(r"^\s*COPY\b.*\bFROM\s+stdin\s*;", re.IGNORECASE)
 _DANGEROUS_PSQL_META_RE = re.compile(
-    r"^\s*\\(?:!|i\b|ir\b|include\b|include_relative\b|o\b|out\b|w\b|write\b"
-    r"|g\b|gx\b|s\b|e\b|ef\b|ev\b|copy\b|lo_import\b|lo_export\b)",
+    r"(?:^|[\s;])\\(?:!|i\b|ir\b|include\b|include_relative\b|o\b|out\b|w\b|write\b"
+    r"|g\b|gx\b|gexec\b|gset\b|gdesc\b|s\b|e\b|ef\b|ev\b|copy\b|lo_import\b|lo_export\b"
+    r"|setenv\b|pset\b)",
     re.IGNORECASE,
 )
+_CREDENTIAL_URL_RE = re.compile(r"://[^@\s]+@")
 
 
 class BackupError(RuntimeError):
@@ -90,17 +93,19 @@ async def _run_subprocess(
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
     except asyncio.TimeoutError as exc:
-        process.kill()
+        with suppress(ProcessLookupError):
+            process.kill()
         await process.communicate()
         raise BackupError(f"Command {cmd[0]} timed out after {timeout} seconds") from exc
     except BaseException:
-        process.kill()
+        with suppress(ProcessLookupError):
+            process.kill()
         await process.wait()
         raise
 
     if process.returncode != 0:
-        stderr_text = stderr.decode("utf-8", errors="replace")[:1000]
-        stdout_text = stdout.decode("utf-8", errors="replace")[:1000]
+        stderr_text = _CREDENTIAL_URL_RE.sub("://***@", stderr.decode("utf-8", errors="replace"))[:1000]
+        stdout_text = _CREDENTIAL_URL_RE.sub("://***@", stdout.decode("utf-8", errors="replace"))[:1000]
         raise BackupError(
             f"Command {cmd[0]} failed with exit code {process.returncode}.\n" f"stdout: {stdout_text}\nstderr: {stderr_text}"
         )
@@ -119,45 +124,103 @@ def _prepare_migrate_env(db_url: str) -> dict[str, str]:
     return env
 
 
+def _strip_sql_comments_and_strings(line: str, in_block_comment: bool) -> tuple[str, bool]:
+    """Удаляет однострочные/блочные SQL-комментарии и одиночные строковые литералы для проверки psql-метакоманд."""
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    in_single_quote = False
+    while i < n:
+        ch = line[i]
+        nxt = line[i + 1] if i + 1 < n else ""
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+            else:
+                i += 1
+            continue
+        if in_single_quote:
+            if ch == "'" and nxt == "'":
+                i += 2
+            elif ch == "'":
+                in_single_quote = False
+                i += 1
+            else:
+                i += 1
+            continue
+        if ch == "-" and nxt == "-":
+            break
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch == "'":
+            in_single_quote = True
+            out.append(" ")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out), in_block_comment
+
+
 def _sanitize_dump_file(sql_path: Path) -> None:
-    try:
-        original = sql_path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
+    if not sql_path.exists():
         return
-    except UnicodeDecodeError as exc:
-        raise BackupError("Backup file must be valid UTF-8 encoded SQL.") from exc
 
-    lines = original.splitlines(keepends=True)
-    filtered: list[str] = []
+    tmp_path = sql_path.with_name(f".{sql_path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    modified = False
     in_copy_block = False
-    for line in lines:
-        if in_copy_block:
-            filtered.append(line)
-            if line.strip() == "\\.":
-                in_copy_block = False
-            continue
+    in_block_comment = False
+    try:
+        with open(sql_path, "r", encoding="utf-8-sig") as src, open(tmp_path, "w", encoding="utf-8") as dst:
+            for line in src:
+                if in_copy_block:
+                    dst.write(line)
+                    if line.strip() == "\\.":
+                        in_copy_block = False
+                    continue
 
-        stripped = line.lstrip()
-        if _DANGEROUS_PSQL_META_RE.match(stripped):
-            raise BackupError("Backup file contains disallowed psql meta-command.")
+                stripped = line.lstrip()
+                if any(stripped.lower().startswith(f"set {setting}") for setting in UNSUPPORTED_SETTINGS) or any(
+                    stripped.startswith(prefix) for prefix in UNSUPPORTED_META_PREFIXES
+                ):
+                    modified = True
+                    continue
 
-        if any(stripped.lower().startswith(f"set {setting}") for setting in UNSUPPORTED_SETTINGS) or any(
-            stripped.startswith(prefix) for prefix in UNSUPPORTED_META_PREFIXES
-        ):
-            continue
+                code_only, in_block_comment = _strip_sql_comments_and_strings(line, in_block_comment)
+                if _DANGEROUS_PSQL_META_RE.search(code_only):
+                    raise BackupError("Backup file contains disallowed psql meta-command.")
 
-        filtered.append(line)
-        if _COPY_STDIN_RE.match(line):
-            in_copy_block = True
+                dst.write(line)
+                if not in_block_comment and _COPY_STDIN_RE.match(code_only):
+                    in_copy_block = True
+    except UnicodeDecodeError as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise BackupError("Backup file must be valid UTF-8 encoded SQL.") from exc
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
-    if filtered != lines:
-        sql_path.write_text("".join(filtered), encoding="utf-8")
+    if modified:
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, sql_path)
+    else:
+        tmp_path.unlink(missing_ok=True)
 
 
 def _needs_schema_reset(sql_path: Path) -> bool:
     """Возвращает True, если дамп создаёт таблицы без предварительного DROP."""
-    text = sql_path.read_text(encoding="utf-8-sig", errors="replace").upper()
-    return "CREATE TABLE" in text and "DROP TABLE" not in text and "DROP SCHEMA" not in text
+    has_create = False
+    with open(sql_path, "r", encoding="utf-8-sig", errors="replace") as src:
+        for line in src:
+            upper = line.upper()
+            if "DROP TABLE" in upper or "DROP SCHEMA" in upper:
+                return False
+            if "CREATE TABLE" in upper:
+                has_create = True
+    return has_create
 
 
 async def create_db_backup(
@@ -201,16 +264,14 @@ async def create_db_backup(
 
     try:
         await _run_subprocess(*cmd, env=_prepare_connection_env(conn), timeout=timeout)
+        if not backup_path.exists():
+            raise BackupError("Backup file was not created by pg_dump.")
+        os.chmod(backup_path, 0o600)
+        await asyncio.to_thread(_sanitize_dump_file, backup_path)
     except Exception:
         backup_path.unlink(missing_ok=True)
         raise
 
-    if not backup_path.exists():
-        raise BackupError("Backup file was not created by pg_dump.")
-
-    os.chmod(backup_path, 0o600)
-
-    _sanitize_dump_file(backup_path)
     return backup_path
 
 
@@ -229,7 +290,7 @@ async def restore_db_backup(
     conn = DatabaseConnectionInfo.from_url(db_url)
     env = _prepare_connection_env(conn)
 
-    _sanitize_dump_file(sql_file)
+    await asyncio.to_thread(_sanitize_dump_file, sql_file)
 
     psql_base = [
         "psql",
@@ -245,7 +306,7 @@ async def restore_db_backup(
         "ON_ERROR_STOP=1",
     ]
 
-    if _needs_schema_reset(sql_file):
+    if await asyncio.to_thread(_needs_schema_reset, sql_file):
         await _run_subprocess(
             *psql_base,
             "-c",
@@ -285,6 +346,7 @@ def maybe_decompress_gzip(source: Path, *, max_bytes: int = MAX_DECOMPRESSED_BYT
                 if total > max_bytes:
                     raise BackupError(f"Decompressed backup exceeds maximum allowed size ({max_bytes} bytes).")
                 dst.write(chunk)
+        os.chmod(target, 0o600)
     except BackupError:
         target.unlink(missing_ok=True)
         raise

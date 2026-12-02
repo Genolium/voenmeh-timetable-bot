@@ -7,6 +7,13 @@ import aiohttp
 
 from core.config import MOSCOW_TZ
 
+_SEVERITY_EMOJI: Dict[str, str] = {
+    "info": "ℹ️",
+    "warning": "⚠️",
+    "error": "❗",
+    "critical": "🚨",
+}
+
 
 class AlertSender:
     """Мульти-канальный отправитель алертов (Slack/Discord/Telegram/HTTP)."""
@@ -70,7 +77,7 @@ class AlertSender:
 
     async def _send_slack(self, alert_data: Dict[str, Any]) -> bool:
         try:
-            emoji = {"info": "ℹ️", "warning": "⚠️", "error": "❗", "critical": "🚨"}.get(alert_data.get("severity", "info"), "ℹ️")
+            emoji = _SEVERITY_EMOJI.get(alert_data.get("severity", "info"), "ℹ️")
             blocks: list[Dict[str, Any]] = [
                 {
                     "type": "header",
@@ -143,16 +150,18 @@ class AlertSender:
             chat_id = self.settings.get("TELEGRAM_ALERT_CHAT_ID")
             if not chat_id:
                 return False
-            emoji = {"info": "ℹ️", "warning": "⚠️", "error": "❗", "critical": "🚨"}.get(alert_data.get("severity", "info"), "ℹ️")
-            title = html_lib.escape(str(alert_data.get("title", "Alert")))
-            message = html_lib.escape(str(alert_data.get("message", "")))
+            emoji = _SEVERITY_EMOJI.get(alert_data.get("severity", "info"), "ℹ️")
+            title = html_lib.escape(str(alert_data.get("title", "Alert"))[:256])
+            message = html_lib.escape(str(alert_data.get("message", ""))[:3000])
             text = f"{emoji} <b>{title}</b>\n\n{message}"
             if alert_data.get("tags"):
-                text += "\n\n" + "\n".join(
-                    [f"• {html_lib.escape(str(k))}: {html_lib.escape(str(v))}" for k, v in alert_data["tags"].items()]
+                tags_text = "\n".join(
+                    [
+                        f"• {html_lib.escape(str(k)[:100])}: {html_lib.escape(str(v)[:200])}"
+                        for k, v in list(alert_data["tags"].items())[:10]
+                    ]
                 )
-            if len(text) > 4096:
-                text = text[:4093] + "..."
+                text += "\n\n" + tags_text
             url = f"https://api.telegram.org/bot{self.webhooks['telegram']}/sendMessage"
             payload = {"chat_id": chat_id, "text": text, "parse_mode": "HTML"}
             session = cast(aiohttp.ClientSession, self.session)

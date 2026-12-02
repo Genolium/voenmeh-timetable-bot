@@ -3,7 +3,6 @@ import atexit
 import logging
 import os
 import threading
-import time
 from pathlib import Path
 from typing import Any, Dict, Optional, cast
 
@@ -45,7 +44,6 @@ from bot.text_formatters import generate_reminder_text
 from bot.utils.worker_loop import run_async
 from core.config import MEDIA_PATH, SUBSCRIPTION_CHANNEL, settings
 from core.image_cache_manager import ImageCacheManager
-from core.image_generator import generate_schedule_image
 from core.image_service import ImageService
 from core.metrics import NOTIFICATION_DELIVERY
 from core.telemetry import setup_telemetry, shutdown_telemetry
@@ -116,6 +114,18 @@ def get_redis_client(decode_responses: bool = False) -> Any:
 class RobustRetries(Retries):
     """Enhanced retry middleware with exponential backoff for RabbitMQ connection issues."""
 
+    def _resolve_max_retries(self, broker: Any, message: Any) -> int | None:
+        if "max_retries" in message.options:
+            return cast(int | None, message.options["max_retries"])
+        try:
+            actor = broker.get_actor(message.actor_name)
+            actor_opts = getattr(actor, "options", None) or {}
+            if "max_retries" in actor_opts:
+                return cast(int | None, actor_opts["max_retries"])
+        except Exception:
+            pass
+        return cast(int | None, self.max_retries)
+
     def after_process_message(self, broker, message, *, result=None, exception=None):
         if exception is not None:
             # Special handling for RabbitMQ connection issues
@@ -132,7 +142,7 @@ class RobustRetries(Retries):
             ):
                 # Exponential backoff for connection issues (consistent upward retry counter with Dramatiq Retries)
                 retries = message.options.get("retries", 0)
-                max_retries = message.options.get("max_retries", self.max_retries)
+                max_retries = self._resolve_max_retries(broker, message)
                 if max_retries is None or retries < max_retries:
                     backoff = min(
                         self.max_backoff,
@@ -145,7 +155,7 @@ class RobustRetries(Retries):
         # Fall back to default retry logic
         if exception is not None:
             retries = message.options.get("retries", 0)
-            max_retries = message.options.get("max_retries", self.max_retries)
+            max_retries = self._resolve_max_retries(broker, message)
             if max_retries is not None and retries >= max_retries:
                 _record_failed_message_to_dlq(message, exception)
         super().after_process_message(broker, message, result=result, exception=exception)
@@ -186,17 +196,15 @@ def _record_failed_message_to_dlq(message: object, exception: BaseException) -> 
 
 
 def _configure_broker_middleware(broker: Any) -> None:
-    """Навешивает middleware на брокер с защитой от дублей."""
+    """Навешивает middleware на брокер, заменяя дефолтные Retries/TimeLimit без дублирования."""
+    existing = getattr(broker, "middleware", None)
+    if isinstance(existing, list):
+        broker.middleware = [m for m in existing if not isinstance(m, (Retries, TimeLimit))]
     broker.add_middleware(RobustRetries(max_retries=5, min_backoff=2000, max_backoff=30000))
     try:
-        if not any(isinstance(m, TimeLimit) for m in getattr(broker, "middleware", [])):
-            broker.add_middleware(TimeLimit(time_limit=1800000))  # 30 минут (RabbitMQ consumer_timeout)
-    except Exception:
-        # Fallback: attempt to add once; ignore if duplicated by framework
-        try:
-            broker.add_middleware(TimeLimit(time_limit=1800000))
-        except Exception:
-            pass
+        broker.add_middleware(TimeLimit(time_limit=1800000))  # 30 минут (RabbitMQ consumer_timeout)
+    except Exception as e:
+        logging.warning(f"Failed to configure TimeLimit middleware: {e}")
 
 
 def _create_noop_broker():

@@ -37,7 +37,8 @@ async def get_main_menu_data(dialog_manager: DialogManager, **kwargs: Any) -> di
     user_lang = await user_data_manager.get_user_language(user_id)
 
     # Реинициализируем функцию перевода с актуальным языком из БД
-    _ = lambda k, **kw: i18n.get(k, lang=user_lang, **kw)
+    def _(k: str, **kw: Any) -> str:
+        return cast(str, i18n.get(k, lang=user_lang, **kw))
 
     return {
         "random_group": random_group,

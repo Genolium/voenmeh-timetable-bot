@@ -77,19 +77,23 @@ def get_semester_info(
         semester = "fall"
         semester_start = fall
 
-    start_monday = _monday_of_week(semester_start)
-    target_monday = _monday_of_week(target)
-    weeks_since_start = (target_monday - start_monday).days // 7
-    week_number = weeks_since_start + 1
+    if target < semester_start:
+        week_number = 0
+    else:
+        start_monday = _monday_of_week(semester_start)
+        target_monday = _monday_of_week(target)
+        weeks_since_start = (target_monday - start_monday).days // 7
+        week_number = weeks_since_start + 1
 
     # Fall semester runs through January; spring ends after 18 weeks.
     if semester == "spring" and target >= semester_start + timedelta(weeks=SEMESTER_LENGTH_WEEKS):
         week_number = 0
 
-    week_key = "odd" if week_number % 2 == 1 else "even"
+    clamped_week = max(week_number, 0)
+    week_key = "odd" if clamped_week % 2 == 1 else "even"
     return SemesterInfo(
         semester=semester,
         semester_start=semester_start,
-        week_number=max(week_number, 0),
+        week_number=clamped_week,
         week_key=week_key,
     )
