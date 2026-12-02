@@ -354,7 +354,7 @@ def generate_dynamic_header(lessons: list, target_date: date, lang: str = "ru") 
         )
 
         first_lesson_start = datetime.strptime(sorted_lessons[0]["start_time_raw"], "%H:%M").time()
-        last_lesson_end = datetime.strptime(sorted_lessons[-1]["end_time_raw"], "%H:%M").time()
+        last_lesson_end = max(datetime.strptime(lesson["end_time_raw"], "%H:%M").time() for lesson in sorted_lessons)
 
         def get_safe_times(time_str: str) -> tuple[str, str]:
             time_str_unified = time_str.replace("–", "-").replace("—", "-")
@@ -372,13 +372,13 @@ def generate_dynamic_header(lessons: list, target_date: date, lang: str = "ru") 
                 return (
                     i18n.get("header_morning_countdown_template", lang).format(
                         until=_format_minutes_delta(until_mins, lang),
-                        start_time=start_time_str,
+                        start_time=esc(start_time_str),
                         room_part=room_part,
                     ),
                     progress_bar,
                 )
             return (
-                i18n.get("header_morning_template", lang).format(start_time=start_time_str),
+                i18n.get("header_morning_template", lang).format(start_time=esc(start_time_str)),
                 progress_bar,
             )
 
@@ -413,7 +413,7 @@ def generate_dynamic_header(lessons: list, target_date: date, lang: str = "ru") 
                     return (
                         i18n.get("header_break_live_template", lang).format(
                             duration=_format_minutes_delta(break_mins, lang),
-                            next_start=next_start_time_str,
+                            next_start=esc(next_start_time_str),
                             subject=subject_fmt,
                             room_part=room_part,
                         ),
@@ -421,7 +421,7 @@ def generate_dynamic_header(lessons: list, target_date: date, lang: str = "ru") 
                     )
 
         return "", progress_bar
-    except (ValueError, IndexError, KeyError) as e:
+    except (ValueError, IndexError, KeyError, TypeError, AttributeError) as e:
         logging.error(f"Ошибка при генерации динамического заголовка: {e}. Данные урока: {lessons}")
         return "", ""
 
@@ -635,7 +635,7 @@ def generate_reminder_text(
         text = header_fmt.format(text=chosen_greeting)
 
     elif reminder_type == "break" and lesson:
-        next_lesson_time = lesson.get("time", "N/A").split("-")[0].strip()
+        next_lesson_time = esc(str(lesson.get("time") or "N/A").split("-")[0].strip())
 
         break_text = ""
         advice = ""
@@ -706,7 +706,7 @@ def generate_reminder_text(
     # Wait, I can perform a quick fix on JSON later if needed.
     # For now I will use: "🕒 <b>{time}</b>"
 
-    text += f"\n🕒 <b>{time_str}</b>\n"
+    text += f"\n🕒 <b>{esc(time_str)}</b>\n"
 
     info_parts = [f"📍 {esc(room)}" for room in [lesson.get("room")] if room]
     if teachers := lesson.get("teachers"):

@@ -341,8 +341,8 @@ async def error_handler(event: Any = None, exception: Exception | None = None, *
             # Подавляем дальнейшее логирование этой ошибки
             return True
 
-        # Остальные ошибки — логируем в JSON
-        logging.error("Ошибка aiogram: %s", exc, exc_info=True)
+        # Остальные ошибки — логируем в JSON с реальным traceback исключения
+        logging.error("Ошибка aiogram: %s", exc, exc_info=exc if isinstance(exc, BaseException) else False)
         try:
             from core.metrics import ERRORS_TOTAL
 
@@ -379,13 +379,18 @@ async def main():
         return
     print("✅ All environment variables found")
 
-    redis_client = Redis.from_url(redis_url or "")
+    redis_client = Redis.from_url(
+        redis_url or "",
+        socket_connect_timeout=5,
+        socket_timeout=5,
+        health_check_interval=30,
+    )
 
     timetable_manager = await TimetableManager.create(redis_client=redis_client)
     if not timetable_manager:
         logging.critical("Критическая ошибка: не удалось инициализировать TimetableManager. Запуск отменен.")
         try:
-            await redis_client.close()
+            await redis_client.aclose()  # type: ignore[attr-defined]
         except Exception:
             pass
         return
@@ -470,6 +475,8 @@ async def main():
     admin_guard = AdminDialogGuardMiddleware()
     dp.message.middleware(admin_guard)
     dp.callback_query.middleware(admin_guard)
+    admin_dialog.message.outer_middleware(admin_guard)
+    admin_dialog.callback_query.outer_middleware(admin_guard)
 
     dp.message.register(start_command_handler, CommandStart(), F.chat.type == "private")
     dp.message.register(about_command_handler, Command("about"), F.chat.type == "private")
@@ -485,11 +492,9 @@ async def main():
     # Обработчики кнопок оригинала и проверки подписки
     dp.callback_query.register(on_send_original_file_callback, F.data == "send_original_file")
     dp.callback_query.register(on_check_subscription_callback, F.data == "check_sub")
-    # Обработчик отмены генерации изображений (только для администраторов)
+    # Обработчик отмены генерации изображений (строго fail-closed: только для ADMIN_IDS)
     if ADMIN_IDS:
         dp.callback_query.register(on_cancel_generation, F.data == "cancel_generation", F.from_user.id.in_(ADMIN_IDS))
-    else:
-        dp.callback_query.register(on_cancel_generation, F.data == "cancel_generation")
     # Времено отключено: кнопки "полное качество" и проверка подписки
 
     logging.info("Запуск бота, планировщика и сервера метрик и webhooks Alertmanager...")

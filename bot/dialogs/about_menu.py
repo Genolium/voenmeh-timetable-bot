@@ -25,7 +25,8 @@ async def get_about_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[s
     user_lang = await user_data_manager.get_user_language(user_id)
 
     # Реинициализируем функцию перевода с актуальным языком
-    _ = lambda k, **kw: i18n.get(k, lang=user_lang, **kw)
+    def _(k: str, **kw: Any) -> str:
+        return cast(str, i18n.get(k, lang=user_lang, **kw))
 
     return {
         "about_page_1": _("about_page_1"),

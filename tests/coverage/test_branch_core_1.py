@@ -248,6 +248,7 @@ class _FakePoolState:
         self.browser = browser
         self.created_at = 0.0
         self.pages_made = 0
+        self.active_pages = 0
         self.last_check_at = 0.0
 
 

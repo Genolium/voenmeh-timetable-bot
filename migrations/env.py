@@ -10,6 +10,7 @@ from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.engine import URL
 
 load_dotenv()
 
@@ -42,26 +43,38 @@ def _to_sync_driver(url: str) -> str:
     return url
 
 
+def _set_sqlalchemy_url(url: str) -> None:
+    # ConfigParser интерпретирует '%' как шаблон интерполяции; экранируем '%%'.
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+
+
 # 1) Пробуем взять из окружения (приоритетно для CI)
 db_url_env = os.getenv("DATABASE_URL")
 if db_url_env:
-    config.set_main_option("sqlalchemy.url", _to_sync_driver(db_url_env))
+    _set_sqlalchemy_url(_to_sync_driver(db_url_env))
 else:
     # 2) Пробуем загрузить из настроек приложения
     try:
         from core.config import settings
 
-        config.set_main_option("sqlalchemy.url", _to_sync_driver(settings.DATABASE_URL))
+        _set_sqlalchemy_url(_to_sync_driver(settings.DATABASE_URL))
     except Exception:
-        # 3) Собираем из POSTGRES_* с дефолтами, избегая 'None' в URL
+        # 3) Собираем из POSTGRES_* через URL.create (корректно экранирует спецсимволы в пароле)
         DB_HOST = os.getenv("POSTGRES_HOST", "localhost")
-        DB_PORT = os.getenv("POSTGRES_PORT") or "5432"
+        DB_PORT = int(os.getenv("POSTGRES_PORT") or "5432")
         DB_NAME = os.getenv("POSTGRES_DB", "test_db")
         DB_USER = os.getenv("POSTGRES_USER", "test")
         DB_PASS = os.getenv("POSTGRES_PASSWORD", "test")
 
-        sync_db_url = f"postgresql+psycopg2://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
-        config.set_main_option("sqlalchemy.url", sync_db_url)
+        sync_db_url = URL.create(
+            "postgresql+psycopg2",
+            username=DB_USER,
+            password=DB_PASS,
+            host=DB_HOST,
+            port=DB_PORT,
+            database=DB_NAME,
+        ).render_as_string(hide_password=False)
+        _set_sqlalchemy_url(sync_db_url)
 
 target_metadata = Base.metadata
 

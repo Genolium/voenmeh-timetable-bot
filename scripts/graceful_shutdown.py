@@ -3,12 +3,9 @@
 Скрипт для graceful shutdown системы
 """
 
-import asyncio
 import logging
-import os
 import signal
 import subprocess
-import sys
 import time
 from typing import List
 
@@ -90,23 +87,17 @@ class GracefulShutdown:
             return False
 
     def cleanup_docker_resources(self):
-        """Очищает неиспользуемые Docker ресурсы"""
+        """Останавливает сервисы compose проекта без глобальной очистки хоста."""
         try:
-            logger.info("Очищаем Docker ресурсы...")
+            logger.info("Останавливаем сервисы docker compose...")
 
-            # Останавливаем все контейнеры проекта
+            # Останавливаем контейнеры проекта (без глобального prune хоста)
             subprocess.run(["docker", "compose", "stop"], capture_output=True, text=True, timeout=30)
 
-            # Удаляем остановленные контейнеры
-            subprocess.run(["docker", "container", "prune", "-f"], capture_output=True, text=True, timeout=30)
-
-            # Очищаем неиспользуемые образы
-            subprocess.run(["docker", "image", "prune", "-f"], capture_output=True, text=True, timeout=30)
-
-            logger.info("✅ Docker ресурсы очищены")
+            logger.info("✅ Сервисы проекта остановлены")
 
         except Exception as e:
-            logger.error(f"❌ Ошибка очистки Docker ресурсов: {e}")
+            logger.error(f"❌ Ошибка остановки сервисов Docker: {e}")
 
     def graceful_shutdown(self):
         """Выполняет graceful shutdown всей системы"""
@@ -133,16 +124,18 @@ class GracefulShutdown:
         logger.info("✅ Graceful shutdown завершен")
 
 
+_shutdown_signal: int | None = None
+
+
 def signal_handler(signum, frame):
-    """Обработчик сигналов"""
-    logger.info(f"Получен сигнал {signum}, начинаем graceful shutdown...")
-    shutdown = GracefulShutdown()
-    shutdown.graceful_shutdown()
-    sys.exit(0)
+    """Обработчик сигналов: только выставляет флаг без не-reentrant вызовов."""
+    global _shutdown_signal
+    _shutdown_signal = signum
 
 
 def main():
     """Основная функция"""
+    global _shutdown_signal
     logger.info("Запуск системы graceful shutdown...")
 
     # Регистрируем обработчики сигналов
@@ -150,9 +143,11 @@ def main():
     signal.signal(signal.SIGINT, signal_handler)
 
     try:
-        # Бесконечный цикл ожидания
-        while True:
-            time.sleep(1)
+        while _shutdown_signal is None:
+            time.sleep(0.5)
+        logger.info("Получен сигнал %s, начинаем graceful shutdown...", _shutdown_signal)
+        shutdown = GracefulShutdown()
+        shutdown.graceful_shutdown()
     except KeyboardInterrupt:
         logger.info("Получен KeyboardInterrupt, завершаем работу...")
         shutdown = GracefulShutdown()

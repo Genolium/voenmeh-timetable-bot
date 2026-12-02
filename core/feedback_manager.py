@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import List, Optional, Tuple, cast
 
 from sqlalchemy import delete, func, select, update
@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from core.db.models import Feedback
 from core.metrics import FEATURE_POPULARITY, USER_ACTIONS
 from core.time_utils import now_msk_naive
+
+_WEEKDAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
 class FeedbackManager:
@@ -37,11 +39,11 @@ class FeedbackManager:
         async with self.session_factory() as session:
             feedback = Feedback(
                 user_id=user_id,
-                username=username,
-                user_full_name=user_full_name,
+                username=username[:255] if username is not None else None,
+                user_full_name=user_full_name[:255] if user_full_name is not None else None,
                 message_text=message_text,
-                message_type=message_type,
-                file_id=file_id,
+                message_type=message_type[:50],
+                file_id=file_id[:512] if file_id is not None else None,
                 is_answered=False,
                 created_at=now_msk_naive(),
             )
@@ -66,7 +68,7 @@ class FeedbackManager:
             FEATURE_POPULARITY.labels(
                 feature_name="feedback",
                 user_type="unknown",
-                day_of_week=now_msk_naive().strftime("%A").lower(),
+                day_of_week=_WEEKDAY_NAMES[now_msk_naive().weekday()],
             ).inc()
             USER_ACTIONS.labels(action="feedback_sent", user_type="unknown", source="user_interface").inc()
 
@@ -157,7 +159,7 @@ class FeedbackManager:
                 FEATURE_POPULARITY.labels(
                     feature_name="admin_feedback",
                     user_type="admin",
-                    day_of_week=now_msk_naive().strftime("%A").lower(),
+                    day_of_week=_WEEKDAY_NAMES[now_msk_naive().weekday()],
                 ).inc()
                 USER_ACTIONS.labels(action="feedback_answered", user_type="admin", source="admin_panel").inc()
 
@@ -174,23 +176,23 @@ class FeedbackManager:
 
     async def get_feedback_stats(self) -> dict:
         """
-        Получает статистику по фидбекам через SQL COUNT (без загрузки всех строк в память).
+        Получает статистику по фидбекам одним консистентным SQL-запросом.
         """
-        from sqlalchemy import func
-
         async with self.session_factory() as session:
-            total = (await session.execute(select(func.count(Feedback.id)))).scalar() or 0
-            unanswered = (
-                await session.execute(select(func.count(Feedback.id)).where(Feedback.is_answered.is_(False)))
-            ).scalar() or 0
             week_ago = now_msk_naive() - timedelta(days=7)
-            recent = (
-                await session.execute(select(func.count(Feedback.id)).where(Feedback.created_at >= week_ago))
-            ).scalar() or 0
+            stmt = select(
+                func.count(Feedback.id).label("total"),
+                func.count(Feedback.id).filter(Feedback.is_answered.is_(False)).label("unanswered"),
+                func.count(Feedback.id).filter(Feedback.created_at >= week_ago).label("recent"),
+            )
+            row = (await session.execute(stmt)).one()
+            total = int(row.total or 0)
+            unanswered = int(row.unanswered or 0)
+            recent = int(row.recent or 0)
 
             return {
-                "total": int(total),
-                "unanswered": int(unanswered),
-                "answered": int(total - unanswered),
-                "recent_7_days": int(recent),
+                "total": total,
+                "unanswered": unanswered,
+                "answered": max(0, total - unanswered),
+                "recent_7_days": recent,
             }

@@ -396,8 +396,10 @@ class TestFeedbackManager:
     async def test_get_feedback_stats_empty(self, mock_session_factory, mock_session):
         """Тест получения статистики при отсутствии фидбеков."""
         # Мокаем пустые результаты
+        from types import SimpleNamespace
+
         mock_result = MagicMock()
-        mock_result.scalar.return_value = 0
+        mock_result.one.return_value = SimpleNamespace(total=0, unanswered=0, recent=0)
         mock_session.execute = AsyncMock(return_value=mock_result)
 
         # Создаем менеджер

@@ -27,7 +27,15 @@ def sanitize_group_key(group: str) -> str:
 
 def sanitize_cache_key(cache_key: str) -> str:
     """Валидирует и нормализует ключ кэша изображений для защиты от path traversal."""
-    if not cache_key or "/" in cache_key or "\\" in cache_key or ".." in cache_key or "\x00" in cache_key:
+    if (
+        not cache_key
+        or "/" in cache_key
+        or "\\" in cache_key
+        or ".." in cache_key
+        or ":" in cache_key
+        or "\x00" in cache_key
+        or cache_key.startswith(".")
+    ):
         raise ValueError(f"Unsafe image cache key: {cache_key!r}")
     return cache_key
 
@@ -74,8 +82,8 @@ class ImageCacheManager:
             True если изображение есть в кэше, False иначе
         """
         try:
-            # Сначала проверяем файловую систему (дешёвый syscall)
-            file_path = self.cache_dir / f"{cache_key}.png"
+            # Сначала проверяем файловую систему (через валидацию path traversal)
+            file_path = self.get_file_path(cache_key)
             if file_path.exists():
                 try:
                     stat = file_path.stat()
@@ -124,6 +132,9 @@ class ImageCacheManager:
             Байты изображения или None если не найдено
         """
         try:
+            # Валидируем ключ до обращения к Redis и ФС (защита от path traversal)
+            file_path = self.get_file_path(cache_key)
+
             # Сначала пробуем Redis
             redis_key = f"{self.cache_data_prefix}{cache_key}"
             image_bytes = await self.redis.get(redis_key)
@@ -134,7 +145,6 @@ class ImageCacheManager:
                 return cast(bytes | None, image_bytes)
 
             # Если нет в Redis, пробуем файловую систему
-            file_path = self.cache_dir / f"{cache_key}.png"
             if file_path.exists():
                 with open(file_path, "rb") as f:
                     image_bytes = f.read()
@@ -236,26 +246,28 @@ class ImageCacheManager:
             if meta_json:
                 metadata = json.loads(meta_json)
 
-                # Добавляем информацию о файле
-                file_path = self.cache_dir / f"{cache_key}.png"
+                # Добавляем информацию о файле (через валидацию path traversal, tz=MOSCOW_TZ)
+                file_path = self.get_file_path(cache_key)
                 if file_path.exists():
+                    stat = file_path.stat()
                     metadata["file_exists"] = True
-                    metadata["file_size"] = file_path.stat().st_size
-                    metadata["file_modified"] = datetime.fromtimestamp(file_path.stat().st_mtime).isoformat()
+                    metadata["file_size"] = stat.st_size
+                    metadata["file_modified"] = datetime.fromtimestamp(stat.st_mtime, tz=MOSCOW_TZ).isoformat()
                 else:
                     metadata["file_exists"] = False
 
                 return cast(dict[str, Any] | None, metadata)
 
             # Если нет метаданных в Redis, но есть файл
-            file_path = self.cache_dir / f"{cache_key}.png"
+            file_path = self.get_file_path(cache_key)
             if file_path.exists():
+                stat = file_path.stat()
                 return {
                     "file_exists": True,
-                    "file_size": file_path.stat().st_size,
-                    "file_modified": datetime.fromtimestamp(file_path.stat().st_mtime).isoformat(),
+                    "file_size": stat.st_size,
+                    "file_modified": datetime.fromtimestamp(stat.st_mtime, tz=MOSCOW_TZ).isoformat(),
                     "cached_at": "unknown",
-                    "size_bytes": file_path.stat().st_size,
+                    "size_bytes": stat.st_size,
                 }
 
             return None
@@ -275,6 +287,8 @@ class ImageCacheManager:
             True если успешно удалено, False иначе
         """
         try:
+            # Валидируем ключ до обращения к Redis и ФС (защита от path traversal)
+            file_path = self.get_file_path(cache_key)
             success_count = 0
 
             # Удаляем из Redis
@@ -290,14 +304,15 @@ class ImageCacheManager:
             except Exception as e:
                 logger.warning(f"Failed to remove {cache_key} from Redis: {e}")
 
-            # Удаляем файл
+            # Удаляем файл + сжатую копию, если есть
             try:
-                file_path = self.cache_dir / f"{cache_key}.png"
                 if file_path.exists():
                     file_path.unlink()
                     success_count += 1
                     logger.info(f"Removed {cache_key} from file cache")
                     IMAGE_CACHE_OPERATIONS.labels(operation="file_delete").inc()
+                compressed_path = self.cache_dir / f"{file_path.stem}_compressed.png"
+                compressed_path.unlink(missing_ok=True)
 
             except Exception as e:
                 logger.warning(f"Failed to remove {cache_key} from file: {e}")
@@ -369,11 +384,16 @@ class ImageCacheManager:
             Словарь со статистикой
         """
         try:
-            # Подсчитываем файлы
-            file_count = len(list(self.cache_dir.glob("*.png")))
-
-            # Подсчитываем размер файлов
-            total_size = sum(f.stat().st_size for f in self.cache_dir.glob("*.png") if f.is_file())
+            # Подсчитываем файлы и размер за один проход с защитой от конкурентного удаления
+            file_count = 0
+            total_size = 0
+            for f in self.cache_dir.glob("*.png"):
+                try:
+                    if f.is_file():
+                        total_size += f.stat().st_size
+                        file_count += 1
+                except FileNotFoundError:
+                    continue
 
             # Получаем количество ключей в Redis из счетчика с fallback на scan
             redis_count = 0
@@ -490,8 +510,8 @@ class ImageCacheManager:
                 except Exception as e:
                     logger.warning(f"Error getting Redis data size: {e}")
 
-            # Проверяем файл
-            file_path = self.cache_dir / f"{cache_key}.png"
+            # Проверяем файл (через валидацию path traversal, tz=MOSCOW_TZ)
+            file_path = self.get_file_path(cache_key)
             file_exists = file_path.exists()
             file_size = 0
             file_modified = None
@@ -500,7 +520,7 @@ class ImageCacheManager:
                 try:
                     stat = file_path.stat()
                     file_size = stat.st_size
-                    file_modified = datetime.fromtimestamp(stat.st_mtime).isoformat()
+                    file_modified = datetime.fromtimestamp(stat.st_mtime, tz=MOSCOW_TZ).isoformat()
                 except Exception as e:
                     logger.warning(f"Error getting file stats: {e}")
 

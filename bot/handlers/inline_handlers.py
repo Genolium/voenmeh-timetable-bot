@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import random
 import re
@@ -133,13 +134,20 @@ async def _safe_answer(query: InlineQuery, results: list[Any], **kwargs: Any) ->
         logging.debug(f"Failed to answer inline query: {e}")
 
 
+def _safe_result_id(raw: str) -> str:
+    """Гарантирует соответствие 64-байтовому лимиту UTF-8 Telegram для InlineQueryResult.id."""
+    if len(raw.encode("utf-8")) <= 64:
+        return raw
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
 async def inline_query_handler(query: InlineQuery, manager: TimetableManager) -> None:
     """
     Обработчик inline-запросов для быстрого получения расписания.
     Поддерживает autocomplete по группам с fuzzy-поиском.
     Пример запроса: @bot_name О735Б завтра
     """
-    query_text = query.query.strip()
+    query_text = query.query.strip()[:64]
     lang = _inline_lang(query)
 
     try:
@@ -149,7 +157,7 @@ async def inline_query_handler(query: InlineQuery, manager: TimetableManager) ->
     except Exception:
         pass
 
-    # Пустой запрос - показать подсказку
+    # Пустой запрос - показать подсказку (parse_mode=None, чтобы '<группа>' не ломал HTML-парсер Telegram)
     if not query_text:
         results = [
             InlineQueryResultArticle(
@@ -157,7 +165,8 @@ async def inline_query_handler(query: InlineQuery, manager: TimetableManager) ->
                 title=_tr(lang, "inline_help_title"),
                 description=_tr(lang, "inline_help_description"),
                 input_message_content=InputTextMessageContent(
-                    message_text=_tr(lang, "inline_help_message", bot_username=bot_mention())
+                    message_text=_tr(lang, "inline_help_message", bot_username=bot_mention()),
+                    parse_mode=None,
                 ),
             )
         ]
@@ -176,10 +185,13 @@ async def inline_query_handler(query: InlineQuery, manager: TimetableManager) ->
         popular_groups = _available_groups(manager)[:5]
         results = [
             InlineQueryResultArticle(
-                id=f"suggest:{g}",
+                id=_safe_result_id(f"suggest:{g}"),
                 title=f"📅 {g}",
                 description=_tr(lang, "inline_suggest_description", date=target_date.strftime("%d.%m")),
-                input_message_content=InputTextMessageContent(message_text=f"{bot_mention()} {g} {query_text}"),
+                input_message_content=InputTextMessageContent(
+                    message_text=f"{bot_mention()} {g} {query_text}",
+                    parse_mode=None,
+                ),
             )
             for g in popular_groups
         ]
@@ -194,11 +206,12 @@ async def inline_query_handler(query: InlineQuery, manager: TimetableManager) ->
     if not group_query:
         group_query = raw_group_query.upper()
 
-    # Точное совпадение - показать расписание
-    available_groups = _available_groups(manager)
-    if group_query in available_groups:
+    # Точное совпадение - показать расписание (O(1) поиск по словарю)
+    if not group_query.startswith("__") and group_query in manager._schedules:
         await _send_schedule_result(query, manager, group_query, target_date)
         return
+
+    available_groups = _available_groups(manager)
 
     # Fuzzy-поиск групп - показать autocomplete подсказки
     matches = process.extract(
@@ -213,18 +226,22 @@ async def inline_query_handler(query: InlineQuery, manager: TimetableManager) ->
         for match_name, score, _idx in matches:
             results.append(
                 InlineQueryResultArticle(
-                    id=f"autocomplete:{match_name}",
+                    id=_safe_result_id(f"autocomplete:{match_name}"),
                     title=f"📅 {match_name}",
                     description=_tr(lang, "inline_match_description", score=int(score)),
-                    input_message_content=InputTextMessageContent(message_text=f"{bot_mention()} {match_name}"),
+                    input_message_content=InputTextMessageContent(
+                        message_text=f"{bot_mention()} {match_name}",
+                        parse_mode=None,
+                    ),
                 )
             )
         await _safe_answer(query, results, cache_time=30, is_personal=True)
         return
 
-    # Поиск преподавателя (если запрос похож на фамилию)
+    # Поиск преподавателя (используем текст без токена дня)
     if hasattr(manager, "find_teachers_fuzzy"):
-        teacher_matches = manager.find_teachers_fuzzy(query_text, limit=3, score_cutoff=65)
+        teacher_query = " ".join(remaining_parts) or query_text
+        teacher_matches = manager.find_teachers_fuzzy(teacher_query, limit=3, score_cutoff=65)
         if isinstance(teacher_matches, (list, tuple)) and teacher_matches:
             await _send_teacher_result(query, manager, teacher_matches[0], target_date)
             return
@@ -250,8 +267,7 @@ async def _send_schedule_result(
 ) -> None:
     """Отправляет результат с расписанием группы."""
     # Получаем расписание
-    schedule_info = await manager.get_schedule_for_day(group_name, target_date)
-    assert schedule_info is not None
+    schedule_info = await manager.get_schedule_for_day(group_name, target_date) or {}
 
     # Формируем ответ
     lang = _inline_lang(query)
@@ -265,7 +281,7 @@ async def _send_schedule_result(
 
     if schedule_info.get("lessons"):
         num_lessons = len(schedule_info["lessons"])
-        first_lesson_time = schedule_info["lessons"][0]["time"].replace("–", "-").split("-")[0].strip()
+        first_lesson_time = str(schedule_info["lessons"][0].get("time") or "").replace("–", "-").split("-")[0].strip()
         result_description = _tr(lang, "inline_lessons_count", count=num_lessons, time=first_lesson_time)
     else:
         result_description = _tr(lang, "inline_no_lessons")
@@ -279,16 +295,17 @@ async def _send_schedule_result(
     open_btn_label = {"ru": "📅 Открыть в боте", "en": "📅 Open in bot", "zh": "📅 在机器人中打开"}.get(
         lang, "📅 Открыть в боте"
     )
+    deep_link = (
+        f"https://t.me/{uname}?start=group_{group_name}"
+        if uname and re.fullmatch(r"[A-Za-z0-9_-]{1,50}", group_name)
+        else f"https://t.me/{uname}"
+    )
     reply_markup = (
-        InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text=open_btn_label, url=f"https://t.me/{uname}?start=group_{group_name}")]]
-        )
-        if uname
-        else None
+        InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=open_btn_label, url=deep_link)]]) if uname else None
     )
 
     result = InlineQueryResultArticle(
-        id=f"{group_name}:{target_date.isoformat()}",
+        id=_safe_result_id(f"{group_name}:{target_date.isoformat()}"),
         title=result_title,
         description=result_description,
         input_message_content=InputTextMessageContent(
@@ -326,7 +343,7 @@ async def _send_teacher_result(
             lang,
             "inline_lessons_count",
             count=len(lessons),
-            time=lessons[0]["time"].replace("–", "-").split("-")[0].strip(),
+            time=str(lessons[0].get("time") or "").replace("–", "-").split("-")[0].strip(),
         )
         if lessons
         else _tr(lang, "inline_no_lessons")
@@ -342,7 +359,7 @@ async def _send_teacher_result(
         else None
     )
     result = InlineQueryResultArticle(
-        id=f"teacher:{teacher_name}:{target_date.isoformat()}",
+        id=_safe_result_id(f"teacher:{teacher_name}:{target_date.isoformat()}"),
         title=f"🧑‍🏫 {teacher_name} ({target_date.strftime('%d.%m')})",
         description=result_description,
         input_message_content=InputTextMessageContent(

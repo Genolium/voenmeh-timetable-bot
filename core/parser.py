@@ -4,6 +4,8 @@ import json
 import logging
 import os
 import re
+import time
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -103,9 +105,9 @@ def save_fallback_schedule(data: dict) -> bool:
         FALLBACK_SCHEDULE_PATH.parent.mkdir(parents=True, exist_ok=True)
 
         # Пишем атомарно во временный файл и заменяем целевой через os.replace
-        tmp_path = FALLBACK_SCHEDULE_PATH.with_name(f".{FALLBACK_SCHEDULE_PATH.name}.{os.getpid()}.tmp")
+        tmp_path = FALLBACK_SCHEDULE_PATH.with_name(f".{FALLBACK_SCHEDULE_PATH.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
         with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
         os.replace(tmp_path, FALLBACK_SCHEDULE_PATH)
 
         logging.info(f"Updated fallback schedule file: {FALLBACK_SCHEDULE_PATH}")
@@ -194,12 +196,15 @@ async def fetch_and_parse_from_voenmeh_su(session: aiohttp.ClientSession | None 
         for grp, data in results:
             if not data or not isinstance(data, dict):
                 continue
-            lessons_raw = data.get("lessons", [])
+            grp_upper = str(grp).upper()
+            lessons_raw = data.get("lessons") or []
             group_schedule: dict[str, dict[str, list[dict[str, Any]]]] = {"odd": {}, "even": {}}
 
             for item in lessons_raw:
+                if not isinstance(item, dict):
+                    continue
                 day_num = item.get("day")
-                day_title = day_names_map.get(day_num)
+                day_title = day_names_map.get(day_num) if isinstance(day_num, int) else None
                 if not day_title:
                     continue
 
@@ -217,8 +222,8 @@ async def fetch_and_parse_from_voenmeh_su(session: aiohttp.ClientSession | None 
 
                 kind = item.get("kind") or ""
                 subject = item.get("subject") or ""
-                lecturers = [teacher.strip() for teacher in item.get("teachers", []) if teacher and teacher.strip()]
-                rooms = [r.strip() for r in item.get("rooms", []) if r and r.strip()]
+                lecturers = [teacher.strip() for teacher in (item.get("teachers") or []) if teacher and teacher.strip()]
+                rooms = [r.strip() for r in (item.get("rooms") or []) if r and r.strip()]
                 classroom = ", ".join(rooms) if rooms else None
 
                 lesson_info = {
@@ -227,7 +232,7 @@ async def fetch_and_parse_from_voenmeh_su(session: aiohttp.ClientSession | None 
                     "type": kind,
                     "teachers": ", ".join(lecturers),
                     "room": classroom or "кабинет не указан",
-                    "group": grp.upper(),
+                    "group": grp_upper,
                     "start_time_raw": start_time_str,
                     "end_time_raw": end_time_str,
                 }
@@ -240,7 +245,7 @@ async def fetch_and_parse_from_voenmeh_su(session: aiohttp.ClientSession | None 
                     group_schedule["even"].setdefault(day_title, []).append(lesson_info)
                 else:
                     group_schedule["odd"].setdefault(day_title, []).append(lesson_info)
-                    group_schedule["even"].setdefault(day_title, []).append(lesson_info)
+                    group_schedule["even"].setdefault(day_title, []).append(lesson_info.copy())
 
                 lesson_for_index = lesson_info.copy()
                 lesson_for_index["day"] = day_title
@@ -265,7 +270,7 @@ async def fetch_and_parse_from_voenmeh_su(session: aiohttp.ClientSession | None 
                         if lesson_info["group"] not in teachers_index[lecturer][lesson_key]["groups"]:
                             teachers_index[lecturer][lesson_key]["groups"].append(lesson_info["group"])
                     else:
-                        teachers_index[lecturer][lesson_key] = lesson_for_index.copy()
+                        teachers_index[lecturer][lesson_key] = {**lesson_for_index, "groups": [lesson_info["group"]]}
 
                 if classroom and classroom != "кабинет не указан":
                     if classroom not in classrooms_index:
@@ -274,9 +279,9 @@ async def fetch_and_parse_from_voenmeh_su(session: aiohttp.ClientSession | None 
                         if lesson_info["group"] not in classrooms_index[classroom][lesson_key]["groups"]:
                             classrooms_index[classroom][lesson_key]["groups"].append(lesson_info["group"])
                     else:
-                        classrooms_index[classroom][lesson_key] = lesson_for_index.copy()
+                        classrooms_index[classroom][lesson_key] = {**lesson_for_index, "groups": [lesson_info["group"]]}
 
-            all_schedules[grp.upper()] = group_schedule
+            all_schedules[grp_upper] = group_schedule
 
         parsed_groups = [k for k in all_schedules if not k.startswith("__")]
         if not has_enough_groups(len(parsed_groups), len(groups)):
@@ -349,7 +354,7 @@ async def fetch_and_parse_from_voenmeh_su(session: aiohttp.ClientSession | None 
                 pass
 
 
-async def _fetch_and_parse_legacy_xml(session: aiohttp.ClientSession | None = None) -> ParseResult:
+async def _fetch_and_parse_legacy_xml(session: aiohttp.ClientSession | None = None, force: bool = False) -> ParseResult:
     """
     Загружает и парсит XML расписание с сервера университета (API_URL).
 
@@ -361,9 +366,9 @@ async def _fetch_and_parse_legacy_xml(session: aiohttp.ClientSession | None = No
     close_session = False
     if session is None:
         headers = {"User-Agent": USER_AGENT}
-        if _LAST_ETAG:
+        if not force and _LAST_ETAG:
             headers["If-None-Match"] = _LAST_ETAG
-        if _LAST_MODIFIED:
+        if not force and _LAST_MODIFIED:
             headers["If-Modified-Since"] = _LAST_MODIFIED
         session = aiohttp.ClientSession(headers=headers)
         close_session = True
@@ -463,10 +468,12 @@ async def _fetch_and_parse_legacy_xml(session: aiohttp.ClientSession | None = No
                     classroom_tag = lesson_element.find("Classroom")
                     week_code_tag = lesson_element.find("WeekCode")
 
-                    time_raw = time_tag.text.strip() if time_tag is not None and time_tag.text else "N/A"
-                    discipline_raw = (
-                        discipline_tag.text.strip() if discipline_tag is not None and discipline_tag.text else "N/A"
-                    )
+                    time_raw = (time_tag.text or "").strip() if time_tag is not None else ""
+                    if not time_raw:
+                        time_raw = "N/A"
+                    discipline_raw = (discipline_tag.text or "").strip() if discipline_tag is not None else ""
+                    if not discipline_raw:
+                        discipline_raw = "N/A"
                     disc_parts = discipline_raw.split(" ", 1)
 
                     lecturers = [
@@ -480,7 +487,8 @@ async def _fetch_and_parse_legacy_xml(session: aiohttp.ClientSession | None = No
                         else None
                     )
 
-                    start_time_token = time_raw.split()[0]
+                    time_tokens = time_raw.split()
+                    start_time_token = time_tokens[0] if time_tokens else "N/A"
                     try:
                         start_dt_obj = datetime.strptime(start_time_token, "%H:%M")
                         start_time_str = start_dt_obj.strftime("%H:%M")
@@ -586,12 +594,12 @@ async def fetch_and_parse_all_schedules(session: aiohttp.ClientSession | None = 
     """
     logging.info("Загрузка полного расписания (основной источник: API voenmeh.su)...")
 
-    _started = datetime.now()
+    _started = time.monotonic()
     try:
         result = await _fetch_and_parse_all_schedules_impl(session=session, force=force)
     finally:
         try:
-            PARSER_DURATION.labels(operation_type="full").observe((datetime.now() - _started).total_seconds())
+            PARSER_DURATION.labels(operation_type="full").observe(time.monotonic() - _started)
         except Exception:
             pass
     if result is NOT_MODIFIED:
@@ -612,7 +620,7 @@ async def _fetch_and_parse_all_schedules_impl(session: Any = None, force: bool =
             return NOT_MODIFIED
         if voenmeh_su_data:
             logging.info("Расписание успешно получено с основного API voenmeh.su.")
-            save_fallback_schedule(cast(dict[str, Any], voenmeh_su_data))
+            await asyncio.to_thread(save_fallback_schedule, cast(dict[str, Any], voenmeh_su_data))
             return voenmeh_su_data
         logging.warning("voenmeh.su не вернул данные. Переход к резервному источнику XML...")
     except Exception as e:
@@ -621,20 +629,20 @@ async def _fetch_and_parse_all_schedules_impl(session: Any = None, force: bool =
 
     # 2. Резервный источник: XML с voenmeh.ru
     try:
-        xml_data = await _fetch_and_parse_legacy_xml(session=session)
+        xml_data = await _fetch_and_parse_legacy_xml(session=session, force=force)
         if xml_data is NOT_MODIFIED:
             logging.info("XML расписание на voenmeh.ru не изменилось (304).")
             return NOT_MODIFIED
         if xml_data:
             logging.info("Расписание успешно получено с резервного XML источника.")
-            save_fallback_schedule(cast(dict[str, Any], xml_data))
+            await asyncio.to_thread(save_fallback_schedule, cast(dict[str, Any], xml_data))
             return xml_data
     except Exception as e:
         ERRORS_TOTAL.labels(source="parser_xml").inc()
         logging.error(f"Ошибка резервного источника XML: {e}")
 
     # 3. Локальный оффлайн-fallback
-    fallback_data = load_fallback_schedule()
+    fallback_data = await asyncio.to_thread(load_fallback_schedule)
     if fallback_data:
         logging.warning("Используются сохранённые локальные fallback данные расписания.")
         try:

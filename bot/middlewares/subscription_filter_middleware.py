@@ -5,7 +5,7 @@ import logging
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 from aiogram import BaseMiddleware, Bot
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from redis.asyncio.client import Redis
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -43,14 +43,22 @@ class SubscriptionFilterMiddleware(BaseMiddleware):
             chat_id = getattr(chat, "id", None)
             return cb.from_user.id, chat_id
 
+        iq = getattr(update, "inline_query", None)
+        if iq and getattr(iq, "from_user", None):
+            return iq.from_user.id, None
+
         return None, None
 
     def _build_gatekeeper_markup(self, channels: list[dict[str, Any]]) -> InlineKeyboardMarkup:
         rows = []
         for ch in channels:
             title = ch.get("title", "Канал")
-            link = ch.get("invite_link") or f"https://t.me/{str(ch.get('channel_id', '')).lstrip('@')}"
-            rows.append([InlineKeyboardButton(text=f"📢 {title}", url=link)])
+            raw_cid = str(ch.get("channel_id", "")).strip()
+            link = ch.get("invite_link") or (
+                f"https://t.me/{raw_cid.lstrip('@')}" if raw_cid and not raw_cid.lstrip("-").isdigit() else ""
+            )
+            if link and link.startswith(("https://", "http://", "tg://")):
+                rows.append([InlineKeyboardButton(text=f"📢 {title}", url=link)])
 
         rows.append([InlineKeyboardButton(text="🔄 Проверить подписку", callback_data=SUB_CHECK_CALLBACK)])
         return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -188,5 +196,16 @@ class SubscriptionFilterMiddleware(BaseMiddleware):
                 )
             except Exception as e:
                 logger.warning(f"Failed to send gatekeeper message to {event.message.chat.id}: {e}")
+        elif getattr(event, "inline_query", None):
+            try:
+                await event.inline_query.answer(  # type: ignore[union-attr]
+                    [],
+                    switch_pm_text="📢 Подпишитесь на канал для доступа",
+                    switch_pm_parameter="sub_required",
+                    cache_time=0,
+                    is_personal=True,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to send gatekeeper inline prompt to {user_id}: {e}")
 
         return None

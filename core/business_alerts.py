@@ -113,6 +113,8 @@ class BusinessMetricsMonitor:
             params={"query": promql},
             timeout=aiohttp.ClientTimeout(total=10),
         ) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return None
             payload = await resp.json()
         if not isinstance(payload, dict) or payload.get("status") != "success":
             return None
@@ -128,10 +130,14 @@ class BusinessMetricsMonitor:
             return None
         return value if math.isfinite(value) else None
 
+    def _effective_settings(self) -> Dict[str, Optional[str]]:
+        return {k: self.settings.get(k) or os.getenv(k) for k in self.settings}
+
     async def _check_business_metrics(self) -> None:
-        if not self.prometheus_url:
+        prom_url = self.prometheus_url or os.getenv("PROMETHEUS_URL")
+        if not prom_url:
             return
-        base_url = self.prometheus_url.strip().rstrip("/")
+        base_url = prom_url.strip().rstrip("/")
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.get(
@@ -139,6 +145,15 @@ class BusinessMetricsMonitor:
                     params={"query": "up"},
                     timeout=aiohttp.ClientTimeout(total=10),
                 ) as resp:
+                    if getattr(resp, "status", 200) != 200:
+                        await self._send_alert(
+                            "Prometheus Query Failed",
+                            f"HTTP {resp.status} querying metrics",
+                            AlertSeverity.CRITICAL,
+                            "prometheus",
+                            {"status": resp.status},
+                        )
+                        return
                     data = await resp.json()
                     if not isinstance(data, dict) or data.get("status") != "success":
                         await self._send_alert(
@@ -182,7 +197,6 @@ class BusinessMetricsMonitor:
         last = self.alert_cooldown.get(alert_key)
         if last and (now - last) < timedelta(minutes=self.cooldown_minutes):
             return
-        self.alert_cooldown[alert_key] = now
         payload = {
             "title": title,
             "message": message,
@@ -192,8 +206,9 @@ class BusinessMetricsMonitor:
             "tags": additional_data,
         }
         try:
-            async with AlertSender(self.settings) as sender:
+            async with AlertSender(self._effective_settings()) as sender:
                 await sender.send(payload)
+            self.alert_cooldown[alert_key] = now
         except Exception as e:
             logging.error(f"Alert send failed: {e}")
 

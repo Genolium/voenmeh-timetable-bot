@@ -32,7 +32,9 @@ async def get_find_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[st
 
     # CRITICAL: Fetch user language from DB for proper localization
     user_lang = await user_data_manager.get_user_language(user_id) if user_data_manager else "ru"
-    _ = lambda k, **kw: i18n.get(k, lang=user_lang, **kw)
+
+    def _(k: str, **kw: Any) -> str:
+        return cast(str, i18n.get(k, lang=user_lang, **kw))
 
     data = {"found_items": dialog_manager.dialog_data.get(DialogDataKeys.FOUND_ITEMS, [])}
 
@@ -72,7 +74,10 @@ async def get_history_data(dialog_manager: DialogManager, **kwargs: Any) -> dict
     assert dialog_manager.event.from_user is not None
     user_id = dialog_manager.event.from_user.id
     user_lang = await user_data_manager.get_user_language(user_id) if user_data_manager else "ru"
-    _ = lambda k, **kw: i18n.get(k, lang=user_lang, **kw)
+
+    def _(k: str, **kw: Any) -> str:
+        return cast(str, i18n.get(k, lang=user_lang, **kw))
+
     items = []
     lookup: list[tuple[str, str]] = []
     labels = {"group": "🎓", "teacher": "🧑‍🏫", "room": "🚪"}

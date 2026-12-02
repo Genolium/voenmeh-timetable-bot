@@ -243,7 +243,7 @@ class TestSubscriptionFilterMiddleware:
                 {},
             ]
         )
-        assert len(markup.inline_keyboard) == 4
+        assert len(markup.inline_keyboard) == 3
         text = mw._build_gatekeeper_text([{"title": "T"}, {}])
         assert "Обязательная подписка" in text
         assert "Канал" in text

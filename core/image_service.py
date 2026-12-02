@@ -8,7 +8,7 @@ from aiogram import Bot
 from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.utils.image_compression import get_telegram_safe_image_path
-from core.config import MEDIA_PATH, MOSCOW_TZ
+from core.config import MOSCOW_TZ
 from core.image_cache_manager import ImageCacheManager
 from core.image_generator import generate_schedule_image
 from core.metrics import SCHEDULE_GENERATION_TIME
@@ -336,7 +336,9 @@ class ImageService:
                 return False
 
             photo = FSInputFile(safe_image_path)
-            assert self.bot is not None
+            if self.bot is None:
+                logger.error("❌ Bot instance is not configured in ImageService")
+                return False
 
             # Клавиатура: оригинал файла + назад (в одном сообщении)
             from core.i18n import i18n

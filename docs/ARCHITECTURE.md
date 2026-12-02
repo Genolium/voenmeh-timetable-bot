@@ -70,21 +70,21 @@ flowchart TB
 5. `SemesterSettingsManager` — подключение настраиваемых дат начала осеннего/весеннего семестров к `TimetableManager`.
 6. Создание `Bot` с `FastConnectAiohttpSession` (IPv4-only, быстрый `sock_connect`) и request-middleware:
    - `CustomEmojiRequestMiddleware` — подстановка `<tg-emoji>` и `icon_custom_emoji_id` / `style` (Bot API 9.4);
-   - `NetworkRetryRequestMiddleware` — ретраи при `TelegramNetworkError` (с защитой от дублирования non-idempotent `send*` при read timeout).
-7. Регистрация роутеров, диалогов (`aiogram-dialog`), планировщика (`APScheduler`), HTTP-сервера метрик (`:8000`), HTTP-сервера health/alerts (`:8010`) и бизнес-мониторинга.
-8. Корректное завершение в `finally:`: отмена фоновых задач, `alert_runner.cleanup()`, `scheduler.shutdown()`, закрытие `dp.storage`, `bot.session`, `user_data_manager.close()` (БД + Redis), `shutdown_image_generator()` (Playwright/Chromium) и `shutdown_telemetry()`.
+   - `NetworkRetryRequestMiddleware` — безопасные ретраи при `TelegramNetworkError` (отличает `ConnectionTimeoutError` от read timeout / `ServerDisconnectedError`, не дублирует non-idempotent `send*`/`copy*`/`edit*`, маскирует `BOT_TOKEN` в логах).
+7. Регистрация роутеров, диалогов (`aiogram-dialog`), планировщика (`APScheduler`), HTTP-сервера метрик (`:8000`), HTTP-сервера health/alerts (`:8010`) и бизнес-мониторинга (с ленивым чтением `PROMETHEUS_URL` и вебхуков после `load_dotenv()`).
+8. Корректное завершение в `finally:`: отмена фоновых задач, `alert_runner.cleanup()`, `scheduler.shutdown()`, закрытие `dp.storage`, `bot.session`, `user_data_manager.close()` (БД + Redis), `shutdown_image_generator()` (Playwright/Chromium) и `shutdown_telemetry()` (отключение `log_handler` до остановки провайдера).
 
 ### 3.2. Порядок Update Middleware (`dp.update.middleware`)
-1. `RateLimitMiddleware` — анти-флуд (sliding window в Redis) до обращений к БД и телеметрии.
+1. `RateLimitMiddleware` — анти-флуд (sliding window в Redis, дробные лимиты, троттлинг callback-алертов) до обращений к БД и телеметрии.
 2. `ManagerMiddleware` — внедрение актуального `TimetableManager` (с поддержкой hot-swap через `TimetableManagerRef`).
 3. `UserDataMiddleware` — внедрение `UserDataManager`, регистрация/обновление `last_active_date` и `data["user_info"]`.
 4. `SessionMiddleware` — внедрение `session_factory` (`async_sessionmaker`).
-5. `ActivityLoggingMiddleware` — структурированное логирование активности и Prometheus-метрики.
+5. `ActivityLoggingMiddleware` — структурированное логирование активности и Prometheus-метрики (с периодической очисткой `active_sessions` и locale-независимыми днями недели).
 6. `LoggingMiddleware` — трассировка OpenTelemetry (`aiogram.event`) и метрики `EVENTS_PROCESSED` / `HANDLER_DURATION`.
 7. `I18nMiddleware` — определение языка (`ru` / `en` / `zh`) из `user_info.language` или `from_user.language_code`.
 8. Контекстная lambda — внедрение `bot`, `scheduler`, `redis_client`.
-9. `SubscriptionFilterMiddleware` — проверка обязательной подписки на каналы из БД (`RequiredChannel`).
-10. Inner guard `AdminDialogGuardMiddleware` (`dp.message` / `dp.callback_query`) — блокировка состояний `AdminSG` для не-администраторов.
+9. `SubscriptionFilterMiddleware` — проверка обязательной подписки на каналы из БД (`RequiredChannel`) для `message`, `callback_query` и `inline_query`.
+10. Guard `AdminDialogGuardMiddleware` — fail-closed блокировка не-администраторов на уровне `dp.message` / `dp.callback_query` и `outer_middleware` непосредственно на `admin_dialog`.
 
 ---
 
@@ -113,11 +113,11 @@ flowchart TB
 ### 5.1. APScheduler (`bot/scheduler.py`)
 Работает внутри процесса `bot` в часовом поясе `Europe/Moscow`:
 - **Каждую минуту (`*`)**:
-  - `evening_broadcast` — вечерняя сводка на завтра (для пользователей и групповых чатов с совпадающим `evening_time`), с прогнозом погоды (`WeatherAPI` + `summary_advisor`) и применением `UserLessonRule`;
-  - `morning_summary_broadcast` — утренняя сводка на сегодня (по `morning_time`);
-  - `minutely_reminders_checker` — напоминания о первой паре (за `reminder_time_minutes`), о переменах и окончании учебного дня.
+  - `evening_broadcast` — вечерняя сводка на завтра (для пользователей и групповых чатов с совпадающим `evening_time`), с прогнозом погоды (`WeatherAPI` + `summary_advisor`), применением `UserLessonRule`, изоляцией ошибок по получателю и контекстной строкой ГОСТ-отчёта для студентов (не чаще 1 раза в 4 дня, только при лаб/практ/курс; скрыта от преподавателей и групповых чатов);
+  - `morning_summary_broadcast` — утренняя сводка на сегодня (по `morning_time`, с изоляцией ошибок по получателю);
+  - `minutely_reminders_checker` — напоминания о первой паре (за `reminder_time_minutes`, с кэшированием списка получателей в Redis), о переменах (с корректным расчётом для параллельных подгрупп) и окончании учебного дня.
 - **Каждые `CHECK_INTERVAL_MINUTES` (по умолчанию 30 мин)**:
-  - `monitor_schedule_changes` — парсинг расписания, сравнение хэшей, hot-swap `TimetableManager`, вычисление диффов (`ScheduleDiffDetector`), запись в `ScheduleChangeLog`, точечная инвалидация кэша изображений для изменённых групп и постановка уведомлений в очередь.
+  - `monitor_schedule_changes` — парсинг расписания, сравнение хэшей и hot-swap `TimetableManager` под Redis-локом, затем (после освобождения лока) вычисление диффов (`ScheduleDiffDetector`), дедуплицированная запись в `ScheduleChangeLog`, точечная инвалидация кэша изображений для изменённых групп и постановка уведомлений в очередь.
 - **Ежедневно / еженедельно / ежемесячно**:
   - `handle_graduated_groups` (04:00) — двухэтапная проверка выпустившихся групп через Redis-счётчик пропусков;
   - `backup_current_schedule` (03:00) — снапшот расписания в Redis и `data/fallback_schedule.json`;
@@ -138,9 +138,9 @@ flowchart TB
 ## 6. Генерация и кэширование изображений расписания
 
 1. **Шаблон**: `templates/schedule_template.html` (Jinja2 с `autoescape=select_autoescape()`, 17 тем из `core/themes.py`, CSP-заголовок, JS-автоподгонка шрифта `window.__fitScheduleTexts`).
-2. **Рендеринг**: `core/image_generator.py` поддерживает персистентный пул headless Chromium (Playwright) на event loop с `asyncio.Semaphore`, ротацией по возрасту/счётчику страниц и вьюпортом `3000×2250` (`core/render_config.py`).
-3. **Кэширование**: `core/image_cache_manager.py` хранит PNG в `bot/media/generated/<safe_cache_key>.png` (с защитой от path traversal и атомарной записью через временный файл) и метаданные в Redis (`image_cache:meta:*`), контролируя дисковую квоту `IMAGE_CACHE_MAX_MB`.
-4. **Сжатие под Telegram**: `bot/utils/image_compression.py` проверяет лимиты фото Telegram (5 МБ / 4096 px) и при необходимости сжимает копию, сохраняя оригинал для отправки документом по подписке.
+2. **Рендеринг**: `core/image_generator.py` поддерживает персистентный пул headless Chromium (Playwright) на event loop с `asyncio.Semaphore`, счётчиком `active_pages` (плановая ротация только при 0 активных страниц), проверкой идентичности браузера при аварийном перезапуске и вьюпортом `3000×2250` (`core/render_config.py`).
+3. **Кэширование**: `core/image_cache_manager.py` хранит PNG в `bot/media/generated/<safe_cache_key>.png` (валидация ключа до обращения к Redis/ФС с защитой от path traversal, атомарная запись, удаление `_compressed.png` при инвалидации) и метаданные в Redis (`image_cache:meta:*`), контролируя дисковую квоту `IMAGE_CACHE_MAX_MB`.
+4. **Сжатие под Telegram**: `bot/utils/image_compression.py` проверяет лимиты фото Telegram (5 МБ / 4096 px), при необходимости сжимает копию во временный файл с атомарным `os.replace` и закрытием промежуточных буферов Pillow, сохраняя оригинал для отправки документом по подписке.
 
 ---
 

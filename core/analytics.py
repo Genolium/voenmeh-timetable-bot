@@ -19,7 +19,8 @@ from core.time_utils import now_msk_naive
 # Использовать неинтерактивный бэкенд Agg для работы без GUI / в контейнере
 matplotlib.use("Agg")
 import matplotlib.dates as mdates  # noqa: E402
-import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.backends.backend_agg import FigureCanvasAgg  # noqa: E402
+from matplotlib.figure import Figure  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -147,84 +148,83 @@ def generate_dynamics_chart(
     color_new = "#89DCEB"  # Голубой/бирюзовый для новых
     color_notify = "#CBA6F7"  # Лавандовый для уведомлений
 
-    fig, ax = plt.subplots(figsize=(9, 4.8), dpi=150, facecolor=bg_color)
-    try:
-        ax.set_facecolor(card_color)
+    fig = Figure(figsize=(9, 4.8), dpi=150, facecolor=bg_color)
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111)
+    ax.set_facecolor(card_color)
 
-        if not dates:
-            dates = [now_msk_naive() - timedelta(days=i) for i in reversed(range(7))]
-            new_users = [0] * len(dates)
-            active_users = [0] * len(dates)
+    if not dates:
+        dates = [now_msk_naive() - timedelta(days=i) for i in reversed(range(7))]
+        new_users = [0] * len(dates)
+        active_users = [0] * len(dates)
 
-        # Построение линий с маркерами
-        plot_dates: Any = dates
+    # Локализуем наивные московские даты в MOSCOW_TZ, чтобы DateFormatter не сдвигал их на +3ч
+    plot_dates: Any = [MOSCOW_TZ.localize(d) if d.tzinfo is None else d for d in dates]
+    ax.plot(
+        plot_dates,
+        active_users,
+        label="Активные за день (DAU)",
+        color=color_dau,
+        linewidth=2.2,
+        marker="o",
+        markersize=4,
+    )
+    ax.plot(
+        plot_dates,
+        new_users,
+        label="Новые пользователи",
+        color=color_new,
+        linewidth=2.0,
+        marker="s",
+        markersize=4,
+    )
+
+    if notifications_sent and len(notifications_sent) == len(dates):
         ax.plot(
             plot_dates,
-            active_users,
-            label="Активные за день (DAU)",
-            color=color_dau,
-            linewidth=2.2,
-            marker="o",
-            markersize=4,
-        )
-        ax.plot(
-            plot_dates,
-            new_users,
-            label="Новые пользователи",
-            color=color_new,
-            linewidth=2.0,
-            marker="s",
+            notifications_sent,
+            label="Отправлено рассылок",
+            color=color_notify,
+            linewidth=1.8,
+            linestyle="--",
+            marker="^",
             markersize=4,
         )
 
-        if notifications_sent and len(notifications_sent) == len(dates):
-            ax.plot(
-                plot_dates,
-                notifications_sent,
-                label="Отправлено рассылок",
-                color=color_notify,
-                linewidth=1.8,
-                linestyle="--",
-                marker="^",
-                markersize=4,
-            )
+    # Заголовок и подписи
+    ax.set_title(
+        f"Динамика активности бота (за {period_title})",
+        fontsize=13,
+        fontweight="bold",
+        color=text_color,
+        pad=15,
+    )
+    ax.tick_params(colors=subtext_color, labelsize=9)
 
-        # Заголовок и подписи
-        ax.set_title(
-            f"Динамика активности бота (за {period_title})",
-            fontsize=13,
-            fontweight="bold",
-            color=text_color,
-            pad=15,
-        )
-        ax.tick_params(colors=subtext_color, labelsize=9)
+    # Форматирование дат на оси X в часовом поясе Москвы
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%d.%m", tz=MOSCOW_TZ))
+    fig.autofmt_xdate(rotation=0, ha="center")
 
-        # Форматирование дат на оси X в часовом поясе Москвы
-        ax.xaxis.set_major_formatter(mdates.DateFormatter("%d.%m", tz=MOSCOW_TZ))
-        fig.autofmt_xdate(rotation=0, ha="center")
+    # Сетка
+    ax.grid(True, linestyle=":", alpha=0.5, color=grid_color)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color(grid_color)
+    ax.spines["bottom"].set_color(grid_color)
 
-        # Сетка
-        ax.grid(True, linestyle=":", alpha=0.5, color=grid_color)
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
-        ax.spines["left"].set_color(grid_color)
-        ax.spines["bottom"].set_color(grid_color)
+    # Легенда
+    legend = ax.legend(
+        facecolor=bg_color,
+        edgecolor=grid_color,
+        labelcolor=text_color,
+        fontsize=9,
+        loc="upper left",
+    )
+    legend.get_frame().set_alpha(0.85)
 
-        # Легенда
-        legend = ax.legend(
-            facecolor=bg_color,
-            edgecolor=grid_color,
-            labelcolor=text_color,
-            fontsize=9,
-            loc="upper left",
-        )
-        legend.get_frame().set_alpha(0.85)
+    fig.tight_layout()
 
-        plt.tight_layout()
-
-        buf = io.BytesIO()
-        fig.savefig(buf, format="png", facecolor=fig.get_facecolor(), bbox_inches="tight")
-        buf.seek(0)
-        return buf
-    finally:
-        plt.close(fig)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", facecolor=fig.get_facecolor(), bbox_inches="tight")
+    buf.seek(0)
+    return buf

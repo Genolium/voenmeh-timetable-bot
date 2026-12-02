@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import socket
 from typing import Any
 
@@ -46,6 +47,8 @@ class FastConnectAiohttpSession(AiohttpSession):
         return await super().make_request(bot, method, timeout=client_timeout)  # type: ignore[arg-type]
 
 
+_BOT_TOKEN_RE = re.compile(r"bot\d+:[^/\s'\"<>]+")
+
 _NON_IDEMPOTENT_METHODS = frozenset(
     {
         "sendMessage",
@@ -55,8 +58,19 @@ _NON_IDEMPOTENT_METHODS = frozenset(
         "sendAudio",
         "sendVoice",
         "sendAnimation",
+        "sendMediaGroup",
+        "sendSticker",
+        "sendLocation",
+        "sendVenue",
+        "sendContact",
+        "sendPoll",
+        "sendDice",
+        "sendVideoNote",
+        "sendInvoice",
         "copyMessage",
+        "copyMessages",
         "forwardMessage",
+        "forwardMessages",
     }
 )
 
@@ -82,18 +96,23 @@ class NetworkRetryRequestMiddleware(BaseRequestMiddleware):
             try:
                 return await make_request(bot, method)
             except TelegramNetworkError as exc:
-                is_read_timeout = isinstance(exc.__cause__, asyncio.TimeoutError)
-                if is_read_timeout and getattr(method, "__api_method__", "") in _NON_IDEMPOTENT_METHODS:
+                cause = exc.__cause__
+                is_connect_timeout = isinstance(cause, aiohttp.ConnectionTimeoutError)
+                is_ambiguous_delivery = isinstance(cause, (asyncio.TimeoutError, aiohttp.ServerDisconnectedError)) and (
+                    not is_connect_timeout
+                )
+                if is_ambiguous_delivery and getattr(method, "__api_method__", "") in _NON_IDEMPOTENT_METHODS:
                     raise
                 if attempt >= self.max_attempts:
                     raise
                 delay = self.backoff_base * attempt
+                safe_exc = _BOT_TOKEN_RE.sub("bot<REDACTED>", str(exc))
                 logger.warning(
                     "Telegram network error on %s (attempt %d/%d): %s; retrying in %.1fs",
-                    method.__api_method__,
+                    getattr(method, "__api_method__", type(method).__name__),
                     attempt,
                     self.max_attempts,
-                    exc,
+                    safe_exc,
                     delay,
                 )
                 await asyncio.sleep(delay)

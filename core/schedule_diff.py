@@ -6,7 +6,7 @@
 import html
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from enum import Enum
 from typing import Any, Dict, List, Optional, cast
 
@@ -61,11 +61,11 @@ class ScheduleDiffDetector:
     def _normalize_lesson(lesson: Dict[str, Any]) -> Dict[str, str]:
         """Нормализует данные пары для сравнения."""
         return {
-            "time": lesson.get("time", "").strip(),
-            "subject": lesson.get("subject", "").strip(),
-            "type": lesson.get("type", "").strip(),
-            "room": lesson.get("room", "").strip(),
-            "teachers": lesson.get("teachers", "").strip(),
+            "time": str(lesson.get("time") or "").strip(),
+            "subject": str(lesson.get("subject") or "").strip(),
+            "type": str(lesson.get("type") or "").strip(),
+            "room": str(lesson.get("room") or "").strip(),
+            "teachers": str(lesson.get("teachers") or "").strip(),
         }
 
     @staticmethod
@@ -102,11 +102,12 @@ class ScheduleDiffDetector:
         else:
             new_lessons = new_schedule.get("lessons", [])
 
-        # Нормализуем пары (не затираем подгруппы с одинаковым временем и предметом)
+        # Нормализуем пары детерминированно (порядок подгрупп не должен вызывать ложные диффы)
         def _index_lessons(raw_lessons: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
+            norms = [cls._normalize_lesson(raw) for raw in raw_lessons]
+            norms.sort(key=lambda n: (n["time"], n["subject"], n["type"], n["room"], n["teachers"]))
             indexed: dict[str, dict[str, str]] = {}
-            for raw in raw_lessons:
-                norm = cls._normalize_lesson(raw)
+            for norm in norms:
                 base_id = cls._get_lesson_id(norm)
                 lid = base_id
                 suffix = 2

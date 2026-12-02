@@ -98,3 +98,9 @@ def run_async(coro):
             coro.close()
         logger.error(f"Error running async task: {e}")
         raise
+    except BaseException:
+        if future is not None:
+            future.cancel()
+        else:
+            coro.close()
+        raise

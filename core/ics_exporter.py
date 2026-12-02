@@ -33,23 +33,23 @@ def _escape_ics_text(value: str) -> str:
 
 
 def _fold_ics_line(line: str) -> str:
-    """Сворачивает строку iCalendar по RFC 5545 (не более 75 октетов UTF-8 на строку)."""
-    encoded = line.encode("utf-8")
-    if len(encoded) <= 75:
+    """Сворачивает строку iCalendar по RFC 5545 (не более 75 октетов UTF-8 на строку) за O(L)."""
+    if len(line.encode("utf-8")) <= 75:
         return line
 
     chunks: list[str] = []
-    current = ""
-    limit = 75
+    current_chars: list[str] = []
+    current_bytes = 0
     for ch in line:
-        candidate = current + ch
-        if len(candidate.encode("utf-8")) > limit:
-            chunks.append(current)
-            current = " " + ch
-            limit = 75
+        ch_bytes = len(ch.encode("utf-8"))
+        if current_bytes + ch_bytes > 75:
+            chunks.append("".join(current_chars))
+            current_chars = [" ", ch]
+            current_bytes = 1 + ch_bytes
         else:
-            current = candidate
-    chunks.append(current)
+            current_chars.append(ch)
+            current_bytes += ch_bytes
+    chunks.append("".join(current_chars))
     return "\r\n".join(chunks)
 
 
@@ -59,7 +59,7 @@ def _parse_time_range(lesson: dict[str, Any]) -> tuple[tuple[int, int], tuple[in
     if not match:
         return None
     sh, sm, eh, em = (int(match.group(i)) for i in range(1, 5))
-    if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
+    if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59) or (eh, em) <= (sh, sm):
         return None
     return (sh, sm), (eh, em)
 
@@ -162,7 +162,10 @@ def generate_schedule_ics(
 
                 dtstart = f"{event_date.strftime('%Y%m%d')}T{sh:02d}{sm:02d}00"
                 dtend = f"{event_date.strftime('%Y%m%d')}T{eh:02d}{em:02d}00"
-                uid_src = f"{target_name}|{week_key}|{day_idx}|{dtstart}|{summary}|{idx}"
+                uid_src = (
+                    f"{semester_info.semester_start.isoformat()}|{target_name}|{week_key}"
+                    f"|{day_idx}|{sh:02d}{sm:02d}-{eh:02d}{em:02d}|{summary}|{idx}"
+                )
                 uid = hashlib.sha256(uid_src.encode("utf-8")).hexdigest()[:24] + "@voenmeh-bot"
 
                 vevent_lines = [

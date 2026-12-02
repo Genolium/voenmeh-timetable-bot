@@ -43,7 +43,8 @@ def cached(ttl: int = 3600) -> Callable:
                 cached_data = await redis_client.get(cache_key)
                 if cached_data:
                     logger.debug(f"Cache hit for {func.__name__}")
-                    return cast(T, json.loads(cached_data.decode("utf-8")))
+                    decoded = cached_data.decode("utf-8") if isinstance(cached_data, bytes) else cached_data
+                    return cast(T, json.loads(decoded))
                 else:
                     logger.debug(f"Cache miss for {func.__name__}")
             except Exception as e:
@@ -205,6 +206,7 @@ class UserDataManager:
                     "cache:get_users_for_evening_notify:*",
                     "cache:get_users_for_morning_summary:*",
                     "cache:get_users_for_lesson_reminders:*",
+                    "cache:get_users_for_lesson_reminders_with_type:*",
                 ]
 
                 for pattern in cache_patterns:
@@ -631,6 +633,8 @@ class UserDataManager:
             stmt = select(User.user_id, User.group, User.language).where(
                 or_(User.user_type != "teacher", User.user_type.is_(None)),
                 User.schedule_diff_notify.is_(True),
+                User.is_blocked.is_(False),
+                User.group.isnot(None),
             )
             result = await session.execute(stmt)
             return [(row.user_id, row.group, row.language or "ru") for row in result.fetchall()]
@@ -774,6 +778,7 @@ class UserDataManager:
                 adjusted.append((user_id, group, minutes, lang))
             return adjusted
 
+    @cached(ttl=3600)
     async def get_users_for_lesson_reminders_with_type(self) -> List[Tuple[int, str, int, str, str]]:
         """То же, что get_users_for_lesson_reminders, но с типом пользователя.
 
@@ -892,6 +897,8 @@ class UserDataManager:
         Returns:
             Список недавно просмотренных элементов
         """
+        if limit <= 0:
+            return []
         redis = await self._get_redis_client()
         if not redis:
             return []

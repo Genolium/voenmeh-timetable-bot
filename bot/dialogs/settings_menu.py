@@ -6,7 +6,7 @@ from aiogram_dialog.widgets.kbd import Button, Column, Group, Row, Select, Switc
 from aiogram_dialog.widgets.media import StaticMedia
 from aiogram_dialog.widgets.text import Format, Jinja
 
-from core.config import THEMES_SHOWCASE_IMAGE_PATH
+from core.config import THEMES_SHOWCASE_IMAGE_PATH, news_channel_url
 from core.i18n import i18n
 from core.themes import DEFAULT_THEME, THEMES, get_theme_meta
 from core.user_data import UserDataManager
@@ -34,7 +34,9 @@ async def get_settings_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
 
     # CRITICAL: Fetch user_lang and define _ FIRST before any usage
     user_lang = await user_data_manager.get_user_language(user_id)
-    _ = lambda k, **kw: i18n.get(k, lang=user_lang, **kw)
+
+    def _(k: str, **kw: Any) -> str:
+        return cast(str, i18n.get(k, lang=user_lang, **kw))
 
     reminders_status = settings.get(WidgetIds.LESSON_REMINDERS.value, False)
     reminder_time = settings.get("reminder_time_minutes", 20)
@@ -179,9 +181,7 @@ async def on_lang_selected(callback: CallbackQuery, widget: Any, manager: Dialog
     await user_data_manager.set_user_language(callback.from_user.id, item_id)
 
     # Reload middleware I18n context manually or just reply
-    _ = lambda k: i18n.get(k, lang=item_id)
-
-    await callback.answer(_("lang_changed"), show_alert=True)
+    await callback.answer(i18n.get("lang_changed", lang=item_id), show_alert=True)
     await manager.switch_to(SettingsMenu.main)
 
 
@@ -203,10 +203,10 @@ async def _is_theme_subscribed(user_id: int, manager: DialogManager) -> bool:
 
 
 def _build_channel_link(channel: str) -> str:
+    if not channel or channel.startswith("-"):
+        return news_channel_url()
     if channel.startswith("@"):
         return f"https://t.me/{channel[1:]}"
-    if channel.startswith("-"):
-        return f"tg://resolve?domain={channel}"
     if not channel.startswith("http"):
         return f"https://t.me/{channel}"
     return channel
@@ -217,11 +217,13 @@ async def on_theme_button_click(callback: CallbackQuery, button: Button, manager
     user_id = callback.from_user.id
     from core.config import SUBSCRIPTION_CHANNEL
 
-    if SUBSCRIPTION_CHANNEL and not await _is_theme_subscribed(user_id, manager):
+    if not await _is_theme_subscribed(user_id, manager):
         await manager.switch_to(SettingsMenu.theme_subscription_gate)
         try:
             kb = InlineKeyboardMarkup(
-                inline_keyboard=[[InlineKeyboardButton(text="🔔 Подписаться", url=_build_channel_link(SUBSCRIPTION_CHANNEL))]]
+                inline_keyboard=[
+                    [InlineKeyboardButton(text="🔔 Подписаться", url=_build_channel_link(SUBSCRIPTION_CHANNEL or ""))]
+                ]
             )
             cb_msg: Any = callback.message
             await cb_msg.answer(
@@ -289,7 +291,9 @@ async def get_theme_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[s
 
     # CRITICAL: Fetch user_lang and define _ FIRST before any usage
     user_lang = await user_data_manager.get_user_language(user_id) if user_data_manager else "ru"
-    _ = lambda k, **kw: i18n.get(k, lang=user_lang, **kw)
+
+    def _(k: str, **kw: Any) -> str:
+        return cast(str, i18n.get(k, lang=user_lang, **kw))
 
     current_theme = DEFAULT_THEME
     try:
@@ -330,11 +334,10 @@ async def on_news_clicked(callback: CallbackQuery, button: Button, manager: Dial
     except Exception:
         user_lang = manager.middleware_data.get("i18n_lang", "ru")
 
-    _ = lambda k, **kw: i18n.get(k, lang=user_lang, **kw)
-    await callback.answer(_("news_toast"))
+    await callback.answer(i18n.get("news_toast", lang=user_lang))
     cb_msg: Any = callback.message
     await cb_msg.answer(
-        _("news_message"),
+        i18n.get("news_message", lang=user_lang),
         parse_mode="HTML",
         disable_web_page_preview=True,
     )

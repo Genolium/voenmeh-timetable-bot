@@ -35,7 +35,8 @@ class DLQManager:
         """
         Регистрирует сообщение, которое не удалось доставить после исчерпания попыток.
         """
-        payload_str = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+        payload_str = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False, default=str)
+        err_str = str(error_message)
         msg_id: Optional[int] = None
 
         # 1. Запись в базу данных
@@ -44,16 +45,16 @@ class DLQManager:
                 async with self.session_factory() as session:
                     entry = FailedMessage(
                         user_id=user_id,
-                        message_type=message_type,
+                        message_type=message_type[:50],
                         payload=payload_str,
-                        error_message=str(error_message),
+                        error_message=err_str,
                         retry_count=retry_count,
                         status="failed",
                     )
                     session.add(entry)
                     await session.commit()
                     msg_id = entry.id
-                    logger.warning(f"⚠️ [DLQ] Сообщение для user {user_id} сохранено в DB (ID={msg_id}): {error_message}")
+                    logger.warning(f"⚠️ [DLQ] Сообщение для user {user_id} сохранено в DB (ID={msg_id}): {err_str}")
             except Exception as e:
                 logger.error(f"❌ [DLQ] Ошибка записи в базу данных: {e}")
 
@@ -63,11 +64,11 @@ class DLQManager:
                 dlq_item = {
                     "id": msg_id,
                     "user_id": user_id,
-                    "type": message_type,
-                    "error": error_message,
+                    "type": message_type[:50],
+                    "error": err_str,
                     "retry_count": retry_count,
                 }
-                await self.redis.lpush(REDIS_DLQ_KEY, json.dumps(dlq_item, ensure_ascii=False))
+                await self.redis.lpush(REDIS_DLQ_KEY, json.dumps(dlq_item, ensure_ascii=False, default=str))
                 await self.redis.ltrim(REDIS_DLQ_KEY, 0, 999)  # Хранить последние 1000 записей
             except Exception as e:
                 logger.error(f"❌ [DLQ] Ошибка записи в Redis: {e}")
@@ -94,7 +95,7 @@ class DLQManager:
 
     async def mark_status(self, message_id: int, new_status: str) -> bool:
         """Обновляет статус сообщения (resolved, discarded)."""
-        if not self.session_factory:
+        if not self.session_factory or new_status not in ("failed", "resolved", "discarded"):
             return False
 
         try:

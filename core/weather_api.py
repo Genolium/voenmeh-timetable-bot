@@ -13,9 +13,12 @@ _APPID_RE = re.compile(r"(appid=)[^&\s'\"\)]+", re.IGNORECASE)
 _OWM_LANG_MAP = {"zh": "zh_cn"}
 
 
-def _scrub_appid(text: object) -> str:
+def _scrub_appid(text: object, api_key: str = "") -> str:
     """Маскирует OpenWeatherMap API-ключ в сообщениях об ошибках перед логированием."""
-    return _APPID_RE.sub(r"\1***", str(text))
+    masked = _APPID_RE.sub(r"\1***", str(text))
+    if api_key and api_key in masked:
+        masked = masked.replace(api_key, "***")
+    return masked
 
 
 class WeatherAPI:
@@ -56,7 +59,8 @@ class WeatherAPI:
         cached_entry = self._cache.get(cache_key)
         if cached_entry:
             logging.info(f"Использую кэшированный прогноз для {cache_key}.")
-            return cast(dict[str, Any] | None, cached_entry["data"])
+            cached_val = cached_entry["data"]
+            return dict(cached_val) if isinstance(cached_val, dict) else cast(dict[str, Any] | None, cached_val)
 
         raw_cache_key = f"raw:{self.city_id}_{self.units}_{lang}"
         raw_entry = self._cache.get(raw_cache_key)
@@ -105,13 +109,13 @@ class WeatherAPI:
                             logging.warning(f"Таймаут при получении погоды (попытка {attempt + 1})")
                             RETRIES_TOTAL.labels(component="weather").inc()
                         except aiohttp.ClientResponseError as e:
-                            logging.error(f"HTTP error {e.status}: {_scrub_appid(e.message)}")
+                            logging.error(f"HTTP error {e.status}: {_scrub_appid(e.message, self.api_key)}")
                             ERRORS_TOTAL.labels(source="weather").inc()
                             return None
                         except Exception as e:
                             # На практике aiohttp.raise_for_status поднимает ClientResponseError (наследник ClientError),
                             # но для устойчивости обработаем и общий Exception из тестов/моков.
-                            logging.error(f"Неожиданная ошибка при запросе погоды: {_scrub_appid(e)}")
+                            logging.error(f"Неожиданная ошибка при запросе погоды: {_scrub_appid(e, self.api_key)}")
                             ERRORS_TOTAL.labels(source="weather").inc()
                             return None
                     else:
@@ -119,7 +123,7 @@ class WeatherAPI:
                         ERRORS_TOTAL.labels(source="weather").inc()
                         return None
             except Exception as e:
-                logging.error(f"Критическая ошибка при обращении к погодному API: {_scrub_appid(e)}")
+                logging.error(f"Критическая ошибка при обращении к погодному API: {_scrub_appid(e, self.api_key)}")
                 ERRORS_TOTAL.labels(source="weather").inc()
                 return None
 
@@ -129,13 +133,16 @@ class WeatherAPI:
             }
 
         closest_forecast_item = None
-        min_diff = timedelta(days=999)
+        min_diff = timedelta(hours=12, seconds=1)
 
         for forecast_item in data.get("list") or []:
             dt_ts = forecast_item.get("dt") if isinstance(forecast_item, dict) else None
             if dt_ts is None:
                 continue
-            forecast_utc_dt = datetime.fromtimestamp(dt_ts, tz=timezone.utc)  # OWM время всегда в UTC
+            try:
+                forecast_utc_dt = datetime.fromtimestamp(dt_ts, tz=timezone.utc)  # OWM время всегда в UTC
+            except (TypeError, ValueError, OSError, OverflowError):
+                continue
 
             # Ищем прогноз, который находится в том же 3-часовом блоке, что и target_datetime
             # Или ближайший в будущем, если target_datetime очень близко к границе блока
@@ -183,7 +190,7 @@ class WeatherAPI:
                 "timestamp": datetime.now(timezone.utc).replace(tzinfo=None),
                 "data": result_data,
             }
-            return result_data
+            return dict(result_data)
         return None
 
     async def get_day_weather_window(

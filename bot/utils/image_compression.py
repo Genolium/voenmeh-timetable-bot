@@ -4,6 +4,7 @@
 
 import logging
 import os
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -62,31 +63,46 @@ def compress_image_for_telegram(
                 img = img.resize((new_width, new_height), Image.Resampling.LANCZOS)
                 logging.info(f"Изображение уменьшено с {width}x{height} до {new_width}x{new_height}")
 
-            # Сохраняем с начальным качеством
-            img.save(output_path, "JPEG", quality=quality, optimize=True)
+            # Пишем во временный файл рядом с целевым, чтобы читатели не видели полузаписанный файл
+            tmp_path = f"{output_path}.{uuid.uuid4().hex[:8]}.tmp"
+            try:
+                img.save(tmp_path, "JPEG", quality=quality, optimize=True)
+                file_size = os.path.getsize(tmp_path)
 
-            # Проверяем размер файла
-            file_size = os.path.getsize(output_path)
+                # Если файл все еще слишком большой, уменьшаем качество
+                if file_size > max_size_bytes:
+                    quality_reduction_steps = [70, 60, 50, 40, 30]
+                    for new_quality in quality_reduction_steps:
+                        img.save(tmp_path, "JPEG", quality=new_quality, optimize=True)
+                        file_size = os.path.getsize(tmp_path)
+                        if file_size <= max_size_bytes:
+                            logging.info(f"Изображение сжато до {file_size} байт с качеством {new_quality}")
+                            break
+                    else:
+                        # Если все еще слишком большое, уменьшаем размеры от исходного изображения
+                        logging.warning(f"Не удалось сжать изображение до {max_size_bytes} байт, уменьшаем размеры")
+                        base_img = img
+                        scale_factor = 0.9
+                        cur_w, cur_h = base_img.width, base_img.height
+                        while file_size > max_size_bytes and (cur_w > 800 or cur_h > 800):
+                            new_width = int(base_img.width * scale_factor)
+                            new_height = int(base_img.height * scale_factor)
+                            resized = base_img.resize((new_width, new_height), Image.Resampling.LANCZOS)
+                            try:
+                                resized.save(tmp_path, "JPEG", quality=30, optimize=True)
+                                file_size = os.path.getsize(tmp_path)
+                            finally:
+                                if hasattr(resized, "close"):
+                                    resized.close()
+                            cur_w, cur_h = new_width, new_height
+                            scale_factor *= 0.9
+                            logging.info(f"Изображение уменьшено до {new_width}x{new_height}, размер: {file_size} байт")
 
-            # Если файл все еще слишком большой, уменьшаем качество
-            if file_size > max_size_bytes:
-                quality_reduction_steps = [70, 60, 50, 40, 30]
-                for new_quality in quality_reduction_steps:
-                    img.save(output_path, "JPEG", quality=new_quality, optimize=True)
-                    file_size = os.path.getsize(output_path)
-                    if file_size <= max_size_bytes:
-                        logging.info(f"Изображение сжато до {file_size} байт с качеством {new_quality}")
-                        break
-                else:
-                    # Если все еще слишком большое, уменьшаем размеры
-                    logging.warning(f"Не удалось сжать изображение до {max_size_bytes} байт, уменьшаем размеры")
-                    while file_size > max_size_bytes and (img.width > 800 or img.height > 800):
-                        new_width = int(img.width * 0.9)
-                        new_height = int(img.height * 0.9)
-                        img = img.resize((new_width, new_height), Image.Resampling.LANCZOS)
-                        img.save(output_path, "JPEG", quality=30, optimize=True)
-                        file_size = os.path.getsize(output_path)
-                        logging.info(f"Изображение уменьшено до {new_width}x{new_height}, размер: {file_size} байт")
+                if os.path.exists(tmp_path):
+                    os.replace(tmp_path, output_path)
+            except Exception:
+                Path(tmp_path).unlink(missing_ok=True)
+                raise
 
             logging.info(f"Изображение успешно сжато: {file_size} байт")
             return output_path

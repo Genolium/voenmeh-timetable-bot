@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject
 from aiogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
@@ -65,12 +66,18 @@ def _format_group_control_text(chat_cfg: Any) -> str:
     )
 
 
+def _status_value(member: Any) -> str:
+    """Извлекает строковое значение ChatMemberStatus независимо от Python 3.11+ str(Enum)."""
+    raw = getattr(member, "status", "")
+    return str(getattr(raw, "value", raw))
+
+
 async def _is_chat_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
     if ADMIN_IDS and user_id in ADMIN_IDS:
         return True
     try:
         member = await bot.get_chat_member(chat_id, user_id)
-        return str(getattr(member, "status", "")) in {"creator", "administrator"}
+        return _status_value(member) in {"creator", "administrator"}
     except Exception:
         return False
 
@@ -78,8 +85,8 @@ async def _is_chat_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
 @group_chat_router.my_chat_member(F.chat.type.in_(_GROUP_CHAT_TYPES))
 async def on_bot_group_membership_changed(event: ChatMemberUpdated, session_factory: Any) -> None:
     """Приветствие при добавлении в беседу и отключение при удалении."""
-    new_status = str(getattr(event.new_chat_member, "status", ""))
-    old_status = str(getattr(event.old_chat_member, "status", ""))
+    new_status = _status_value(event.new_chat_member)
+    old_status = _status_value(event.old_chat_member)
     gcm = GroupChatManager(session_factory)
 
     if new_status in {"member", "administrator"} and old_status in {"left", "kicked"}:
@@ -121,14 +128,17 @@ async def on_group_command(
     manager: TimetableManager,
 ) -> None:
     """Привязка учебной группы и пульт управления рассылками чата."""
-    if not message.from_user:
-        return
-    if not await _is_chat_admin(bot, message.chat.id, message.from_user.id):
-        await message.reply("⚠️ Настраивать рассылку группы может только администратор чата.")
-        return
+    sender_chat = getattr(message, "sender_chat", None)
+    is_anonymous_admin = bool(sender_chat is not None and sender_chat.id == message.chat.id)
+    if not is_anonymous_admin:
+        if not message.from_user:
+            return
+        if not await _is_chat_admin(bot, message.chat.id, message.from_user.id):
+            await message.reply("⚠️ Настраивать рассылку группы может только администратор чата.")
+            return
 
     gcm = GroupChatManager(session_factory)
-    raw_arg = (command.args or "").strip()
+    raw_arg = (command.args or "").strip()[:64]
     if raw_arg:
         norm = normalize_group_name(raw_arg)
         schedules = getattr(manager, "_schedules", {}) or {}
@@ -184,11 +194,14 @@ async def on_group_config_callback(callback: CallbackQuery, bot: Bot, session_fa
         await gcm.set_active(chat_id, False)
         chat_cfg = await gcm.get_chat(chat_id)
         if chat_cfg:
-            await msg.edit_text(
-                _format_group_control_text(chat_cfg),
-                reply_markup=_build_group_control_markup(chat_cfg),
-                parse_mode="HTML",
-            )
+            try:
+                await msg.edit_text(
+                    _format_group_control_text(chat_cfg),
+                    reply_markup=_build_group_control_markup(chat_cfg),
+                    parse_mode="HTML",
+                )
+            except TelegramBadRequest:
+                pass
         await callback.answer("🔕 Рассылки в чате отключены")
         return
 
@@ -196,11 +209,14 @@ async def on_group_config_callback(callback: CallbackQuery, bot: Bot, session_fa
         await gcm.toggle_setting(chat_id, action)
         chat_cfg = await gcm.get_chat(chat_id)
         if chat_cfg:
-            await msg.edit_text(
-                _format_group_control_text(chat_cfg),
-                reply_markup=_build_group_control_markup(chat_cfg),
-                parse_mode="HTML",
-            )
+            try:
+                await msg.edit_text(
+                    _format_group_control_text(chat_cfg),
+                    reply_markup=_build_group_control_markup(chat_cfg),
+                    parse_mode="HTML",
+                )
+            except TelegramBadRequest:
+                pass
         await callback.answer("✅ Настройка обновлена")
         return
 
