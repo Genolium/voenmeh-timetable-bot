@@ -325,6 +325,7 @@ async def generate_schedule_image(
             created_at: float
             pages_made: int
             last_check_at: float = 0.0
+            active_pages: int = 0
 
         if not hasattr(loop, "__img_pool_state__"):
             setattr(loop, "__img_pool_state__", None)
@@ -391,36 +392,39 @@ async def generate_schedule_image(
                     is_healthy = False
                     logging.warning("Browser health-check failed, scheduling restart")
 
-                # 2. Ротация по возрасту/количеству страниц или если битый
-                needs_restart = (
-                    not is_healthy or (now - state.created_at) > _POOL_MAX_AGE_SEC or state.pages_made >= _POOL_MAX_PAGES
+                # 2. Ротация по возрасту/количеству страниц (только без активных рендеров) или если битый
+                needs_restart = not is_healthy or (
+                    state.active_pages == 0
+                    and ((now - state.created_at) > _POOL_MAX_AGE_SEC or state.pages_made >= _POOL_MAX_PAGES)
                 )
 
                 if needs_restart:
                     logging.info(f"Rotating browser pool (reason: healthy={is_healthy}, pages={state.pages_made})")
                     try:
-                        # Закрываем всё с таймаутом
                         await asyncio.wait_for(state.browser.close(), timeout=5.0)
+                    except Exception:
+                        pass
+                    try:
                         await asyncio.wait_for(state.ctx.stop(), timeout=5.0)
                     except Exception:
                         pass
-                    finally:
-                        # Пересоздаем
-                        new_ctx = await async_playwright().start()
+                    # Пересоздаем
+                    new_ctx = await async_playwright().start()
+                    try:
+                        new_browser = await asyncio.wait_for(new_ctx.chromium.launch(args=_POOL_HEADLESS_ARGS), timeout=15.0)
+                        state.ctx = new_ctx
+                        state.browser = new_browser
+                        state.created_at = time.time()
+                        state.last_check_at = time.time()
+                        state.pages_made = 0
+                        logging.info(f"Browser pool rotated successfully (loop: {id(loop)})")
+                    except BaseException:
+                        state.last_check_at = 0.0
                         try:
-                            new_browser = await asyncio.wait_for(
-                                new_ctx.chromium.launch(args=_POOL_HEADLESS_ARGS), timeout=15.0
-                            )
-                            state.ctx = new_ctx
-                            state.browser = new_browser
-                            state.created_at = time.time()
-                            state.last_check_at = time.time()
-                            state.pages_made = 0
-                            logging.info(f"Browser pool rotated successfully (loop: {id(loop)})")
-                        except Exception:
-                            state.last_check_at = 0.0
                             await new_ctx.stop()
-                            raise
+                        except Exception:
+                            pass
+                        raise
                 return state
 
         state = await _ensure_browser()
@@ -431,11 +435,14 @@ async def generate_schedule_image(
 
         # Используем семафор для ограничения количества открытых вкладок
         async with page_sem:
+            state.active_pages += 1
+            used_browser = state.browser
             # Открываем страницу БЕЗ блокировки всего браузера (state.lock)
             # Добавляем таймаут на создание страницы
             try:
-                page = await asyncio.wait_for(state.browser.new_page(), timeout=15.0)
+                page = await asyncio.wait_for(used_browser.new_page(), timeout=15.0)
             except Exception as e:
+                state.active_pages = max(0, state.active_pages - 1)
                 logging.error(f"Failed to create new page: {e}")
                 # Если не удалось создать страницу, помечаем браузер как требующий проверки немедленно
                 state.last_check_at = 0
@@ -548,22 +555,24 @@ async def generate_schedule_image(
                             await page.close()
                         except Exception:
                             pass
-                        # Если целевой краш — перезапустим пул под локом и повторим
+                        # Если целевой краш — перезапустим пул под локом (только если браузер ещё не заменён другим таском)
                         if attempt < max_attempts:
                             try:
                                 async with state.lock:
-                                    try:
-                                        await state.browser.close()
-                                    except Exception:
-                                        pass
-                                    try:
-                                        await state.ctx.stop()
-                                    except Exception:
-                                        pass
-                                    state.last_check_at = 0.0
+                                    if state.browser is used_browser:
+                                        try:
+                                            await asyncio.wait_for(state.browser.close(), timeout=5.0)
+                                        except Exception:
+                                            pass
+                                        try:
+                                            await asyncio.wait_for(state.ctx.stop(), timeout=5.0)
+                                        except Exception:
+                                            pass
+                                        state.last_check_at = 0.0
                             finally:
                                 state = await _ensure_browser()
-                                page = await asyncio.wait_for(state.browser.new_page(), timeout=15.0)
+                                used_browser = state.browser
+                                page = await asyncio.wait_for(used_browser.new_page(), timeout=15.0)
                                 page.set_default_timeout(60000)
                                 page.set_default_navigation_timeout(60000)
 
@@ -571,6 +580,7 @@ async def generate_schedule_image(
                 logging.error(f"Генерация для {group} не удалась: {last_error}")
                 return False
             finally:
+                state.active_pages = max(0, state.active_pages - 1)
                 try:
                     await page.close()
                 except Exception:

@@ -1,5 +1,5 @@
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import List, Optional, Sequence
 
 from sqlalchemy import desc, func, select
@@ -38,13 +38,14 @@ class AuditManager:
         try:
             async with self.session_factory() as session:
                 for ch in changes:
+                    raw_change_type = ch.change_type.value if hasattr(ch.change_type, "value") else str(ch.change_type)
                     log_entry = ScheduleChangeLog(
-                        target_name=target_name,
-                        target_type=target_type,
+                        target_name=target_name[:100],
+                        target_type=target_type[:20],
                         schedule_date=schedule_date,
-                        change_type=ch.change_type.value if hasattr(ch.change_type, "value") else str(ch.change_type),
-                        subject=ch.subject or "Неизвестный предмет",
-                        lesson_time=ch.time,
+                        change_type=raw_change_type[:50],
+                        subject=(ch.subject or "Неизвестный предмет")[:255],
+                        lesson_time=ch.time[:50] if ch.time is not None else None,
                         old_value=ch.old_value,
                         new_value=ch.new_value,
                     )

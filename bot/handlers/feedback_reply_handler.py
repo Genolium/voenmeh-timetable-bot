@@ -42,7 +42,7 @@ if FEEDBACK_CHAT_ID_INT is not None:
 
         from core.config import ADMIN_IDS
 
-        if ADMIN_IDS and (not message.from_user or message.from_user.id not in ADMIN_IDS):
+        if not ADMIN_IDS or not message.from_user or message.from_user.id not in ADMIN_IDS:
             return
 
         replied_msg = message.reply_to_message
@@ -65,12 +65,15 @@ if FEEDBACK_CHAT_ID_INT is not None:
             )
             return
 
-        # Вариант 3: Пытаемся извлечь ID из текста сервисного сообщения от бота
-        if not user_id and (replied_msg.text or replied_msg.caption):
+        # Вариант 3: Пытаемся извлечь ID из отдельной строки сервисного сообщения от бота
+        # (якорь начала/конца строки защищает от подмены user_id через "От: Ivan ID: 999")
+        bot_id = getattr(bot, "id", None)
+        replied_sender = getattr(replied_msg, "from_user", None)
+        is_from_other_user = isinstance(bot_id, int) and replied_sender is not None and replied_sender.id != bot_id
+        if not user_id and not is_from_other_user and (replied_msg.text or replied_msg.caption):
             text = replied_msg.text or replied_msg.caption
             assert text is not None
-            # Ищем паттерн "ID: <code>123456</code>" или "ID: 123456"
-            match = re.search(r"ID:\s*(?:<code>)?(\d+)(?:</code>)?", text)
+            match = re.search(r"(?m)^\s*ID:\s*(?:<code>)?(\d+)(?:</code>)?\s*$", text)
             if match:
                 user_id = int(match.group(1))
                 logger.info(f"Found user_id from text pattern: {user_id}")
@@ -118,10 +121,10 @@ if FEEDBACK_CHAT_ID_INT is not None:
                     parse_mode="HTML",
                 )
 
-            # Отмечаем последний фидбек пользователя как отвеченный
+            # Отмечаем последний фидбек пользователя как отвеченный (без вложенных DB-сессий)
             try:
                 feedback_manager = FeedbackManager(session_factory)
-                # Ищем последний неотвеченный фидбек от этого пользователя
+                feedback_id: int | None = None
                 async with session_factory() as session:
                     from sqlalchemy import select
 
@@ -134,11 +137,13 @@ if FEEDBACK_CHAT_ID_INT is not None:
                         .limit(1)
                     )
                     feedback = result.scalar_one_or_none()
-
                     if feedback:
-                        responder_id = message.from_user.id if message.from_user else 0
-                        await feedback_manager.answer_feedback(feedback.id, responder_id, admin_response)
-                        logger.info(f"Marked feedback #{feedback.id} as answered")
+                        feedback_id = feedback.id
+
+                if feedback_id is not None:
+                    responder_id = message.from_user.id if message.from_user else 0
+                    await feedback_manager.answer_feedback(feedback_id, responder_id, admin_response)
+                    logger.info(f"Marked feedback #{feedback_id} as answered")
             except Exception as e:
                 logger.error(f"Error marking feedback as answered: {e}")
 

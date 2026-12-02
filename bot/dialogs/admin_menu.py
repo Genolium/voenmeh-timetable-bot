@@ -44,6 +44,19 @@ logger = logging.getLogger(__name__)
 
 # Генерация полного расписания отключена; переменная сохраняется для совместимости тестов UI
 active_generations: dict[Any, Any] = {}
+_background_tasks: set[asyncio.Task[Any]] = set()
+_TEMPLATE_PLACEHOLDERS = ("{user_id}", "{username}", "{group}", "{last_active}")
+
+
+def _spawn_background_task(coro: Any) -> asyncio.Task[Any]:
+    task: asyncio.Task[Any] = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return task
+
+
+def _has_template_placeholders(text: str) -> bool:
+    return any(ph in text for ph in _TEMPLATE_PLACEHOLDERS)
 
 
 def _is_cancel(text: str) -> bool:
@@ -61,9 +74,6 @@ async def on_override_input(message: Message, message_input: MessageInput, manag
         )
         return
     group, date_str, time_str, subject, room, lesson_type = parts
-    subject = html.escape(subject, quote=False)
-    room = html.escape(room, quote=False)
-    lesson_type = html.escape(lesson_type, quote=False)
     try:
         from datetime import datetime as _datetime
 
@@ -263,21 +273,22 @@ async def on_backup_create(callback: CallbackQuery, button: Button, manager: Dia
     backup_path: Path | None = None
     cb_msg: Any = callback.message
     try:
-        backup_path = await create_db_backup(output_dir=Path("/app/data"))
+        async with _restore_lock:
+            backup_path = await create_db_backup(output_dir=Path("/app/data"))
         document = FSInputFile(backup_path)
         await cb_msg.answer_document(
             document,
-            caption=f"✅ Резервная копия создана: <code>{backup_path.name}</code>",
+            caption=f"✅ Резервная копия создана: <code>{html.escape(backup_path.name, quote=False)}</code>",
         )
         manager.dialog_data["backup_status"] = (
             "✅ Бэкап успешно создан. Файл отправлен в этот чат. " "Сохраните его в безопасном месте."
         )
     except BackupError as exc:
-        error_text = f"❌ Не удалось создать резервную копию: {exc}"
+        error_text = f"❌ Не удалось создать резервную копию: {html.escape(str(exc), quote=False)}"
         manager.dialog_data["backup_status"] = error_text
         await cb_msg.answer(error_text)
     except Exception as exc:  # pragma: no cover - неожиданные ошибки
-        error_text = f"❌ Ошибка создания бэкапа: {exc}"
+        error_text = f"❌ Ошибка создания бэкапа: {html.escape(str(exc), quote=False)}"
         manager.dialog_data["backup_status"] = error_text
         await cb_msg.answer(error_text)
     finally:
@@ -337,7 +348,11 @@ async def on_backup_upload_received(message: Message, widget: MessageInput, mana
     safe_name = "backup.sql.gz" if file_name.lower().endswith(".gz") else "backup.sql"
     tmp_path = tmp_dir / safe_name
     assert message.bot is not None
-    await message.bot.download(document, destination=tmp_path)
+    try:
+        await message.bot.download(document, destination=tmp_path)
+    except Exception:
+        _cleanup_restore_dir(str(tmp_path))
+        raise
     if tmp_path.exists() and tmp_path.stat().st_size > MAX_RESTORE_BYTES:
         _cleanup_restore_dir(str(tmp_path))
         await message.answer("❌ Файл слишком большой (лимит 20 МБ).")
@@ -355,14 +370,13 @@ async def on_backup_restore_typed(message: Message, widget: MessageInput, manage
         await message.answer(f"Введите {RESTORE_CONFIRM_WORD} для подтверждения или нажмите Отмена.")
         return
 
-    raw_path = manager.dialog_data.get("backup_restore_path")
-    if not raw_path:
-        await message.answer("❌ Файл восстановления не найден. Загрузите бэкап заново.")
-        await manager.switch_to(Admin.backup_menu)
-        return
-
-    tmp_path = Path(raw_path)
     async with _restore_lock:
+        raw_path = manager.dialog_data.get("backup_restore_path")
+        if not raw_path:
+            await message.answer("❌ Файл восстановления не найден. Загрузите бэкап заново.")
+            await manager.switch_to(Admin.backup_menu)
+            return
+        tmp_path = Path(raw_path)
         try:
             target_path = await asyncio.to_thread(maybe_decompress_gzip, tmp_path)
             await restore_db_backup(target_path)
@@ -486,7 +500,7 @@ async def on_add_channel_input(message: Message, widget: ManagedTextInput[str], 
             logger.warning(f"Failed to get_chat for {clean_target}: {e}")
             await message.answer(
                 "⚠️ <i>Не удалось получить информацию о канале от Telegram API.\n"
-                f"Канал добавлен с введённым значением: {clean_target}</i>",
+                f"Канал добавлен с введённым значением: {html.escape(str(clean_target))}</i>",
                 parse_mode="HTML",
             )
 
@@ -497,7 +511,7 @@ async def on_add_channel_input(message: Message, widget: ManagedTextInput[str], 
             invite_link = raw if raw.startswith("http") else f"https://t.me/{clean_target}"
 
     await mgr.add_required_channel(channel_id=str(clean_target), title=title, invite_link=invite_link)
-    await message.answer(f"✅ Канал «{title}» успешно добавлен в обязательную подписку!", parse_mode="HTML")
+    await message.answer(f"✅ Канал «{html.escape(str(title))}» успешно добавлен в обязательную подписку!", parse_mode="HTML")
     await manager.switch_to(Admin.sub_filter_menu)
 
 
@@ -673,7 +687,10 @@ async def on_confirm_segment_send(callback: CallbackQuery, button: Button, manag
     admin_id = callback.from_user.id
     udm = cast(UserDataManager, manager.middleware_data.get("user_data_manager"))
     message_type = manager.dialog_data.get("segment_message_type", "text")
-    user_ids = manager.dialog_data.get("segment_selected_ids", [])
+    user_ids = list(manager.dialog_data.pop("segment_selected_ids", []))
+    template = manager.dialog_data.get("segment_template", "")
+    from_chat_id = manager.dialog_data.get("segment_message_chat_id")
+    message_id = manager.dialog_data.get("segment_message_id")
     await callback.answer("🚀 Рассылка по сегменту поставлена в очередь...")
 
     # Запускаем постановку задач в фоне, чтобы не блокировать event loop
@@ -681,12 +698,15 @@ async def on_confirm_segment_send(callback: CallbackQuery, button: Button, manag
         count = 0
 
         if message_type == "text":
-            template = manager.dialog_data.get("segment_template", "")
+            needs_user_info = _has_template_placeholders(template)
             for uid in user_ids:
-                info = await udm.get_full_user_info(uid)
-                if not info:
-                    continue
-                text = render_template(template, info)
+                if needs_user_info:
+                    info = await udm.get_full_user_info(uid)
+                    if not info:
+                        continue
+                    text = render_template(template, info)
+                else:
+                    text = template
                 send_message_task.send(uid, text)
                 TASKS_SENT_TO_QUEUE.labels(actor_name="send_message_task").inc()
                 count += 1
@@ -695,8 +715,6 @@ async def on_confirm_segment_send(callback: CallbackQuery, button: Button, manag
                 if count % 50 == 0:
                     await asyncio.sleep(0)
         else:  # media
-            from_chat_id = manager.dialog_data.get("segment_message_chat_id")
-            message_id = manager.dialog_data.get("segment_message_id")
             if from_chat_id and message_id:
                 for uid in user_ids:
                     copy_message_task.send(uid, from_chat_id, message_id)
@@ -714,7 +732,7 @@ async def on_confirm_segment_send(callback: CallbackQuery, button: Button, manag
         )
 
     # Запускаем в фоне
-    asyncio.create_task(_process_segment_broadcast())
+    _spawn_background_task(_process_segment_broadcast())
 
     # Сразу возвращаемся в меню
     await manager.switch_to(Admin.menu)
@@ -783,14 +801,14 @@ async def get_stats_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[s
         pass
 
     if top_features:
-        top_features_text = "\n".join([f"  - {name}: <b>{count}</b>" for _, name, count in top_features])
+        top_features_text = "\n".join([f"  - {html.escape(str(name))}: <b>{count}</b>" for _, name, count in top_features])
     else:
         top_features_text = "  - Нет данных"
 
     period_map = {1: "День", 7: "Неделя", 30: "Месяц"}
 
     top_groups_list = top_groups if isinstance(top_groups, list) else []
-    top_groups_text = "\n".join([f"  - {g or 'Не указана'}: {c}" for g, c in top_groups_list])
+    top_groups_text = "\n".join([f"  - {html.escape(str(g or 'Не указана'))}: {c}" for g, c in top_groups_list])
 
     subs_breakdown_dict = subs_breakdown if isinstance(subs_breakdown, dict) else {}
     subs_breakdown_text = (
@@ -800,7 +818,7 @@ async def get_stats_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[s
     )
 
     group_dist_dict = group_dist if isinstance(group_dist, dict) else {}
-    group_dist_text = "\n".join([f"  - {category}: {count}" for category, count in group_dist_dict.items()])
+    group_dist_text = "\n".join([f"  - {html.escape(str(category))}: {count}" for category, count in group_dist_dict.items()])
 
     stats_text = (
         f"📊 <b>Статистика бота</b> (Период: <b>{period_map.get(period, '')}</b>)\n\n"
@@ -852,7 +870,8 @@ async def on_send_stats_chart(callback: CallbackQuery, button: Button, manager: 
     try:
         from core.analytics import generate_dynamics_chart
 
-        chart_buf = generate_dynamics_chart(
+        chart_buf = await asyncio.to_thread(
+            generate_dynamics_chart,
             dates=dates,
             new_users=new_users,
             active_users=active_users,
@@ -924,7 +943,7 @@ def _split_inline_url_button(raw_text: str) -> tuple[str, dict[str, str] | None]
     if not match:
         return raw_text, None
     body = "\n".join(lines[:-1]).rstrip()
-    return body, {"text": match.group(1).strip(), "url": match.group(2).strip()}
+    return body, {"text": html.unescape(match.group(1).strip()), "url": html.unescape(match.group(2).strip())}
 
 
 def _build_broadcast_markup(button_data: dict[str, str] | None) -> InlineKeyboardMarkup | None:
@@ -1155,8 +1174,8 @@ async def on_confirm_broadcast_send(callback: CallbackQuery, button: Button, man
     bot = cast(Bot, manager.middleware_data.get("bot"))
     admin_id = callback.from_user.id
     udm = cast(UserDataManager, manager.middleware_data.get("user_data_manager"))
-    payload = manager.dialog_data.get("broadcast_payload") or {}
-    user_ids = manager.dialog_data.get("broadcast_user_ids") or []
+    payload = manager.dialog_data.pop("broadcast_payload", None) or {}
+    user_ids = list(manager.dialog_data.pop("broadcast_user_ids", None) or [])
     target = manager.dialog_data.get("broadcast_target") or "all"
 
     if not payload:
@@ -1173,8 +1192,9 @@ async def on_confirm_broadcast_send(callback: CallbackQuery, button: Button, man
         try:
             if kind == "text":
                 template = payload.get("text") or ""
+                needs_user_info = target != "groups" and _has_template_placeholders(template)
                 for user_id in user_ids:
-                    if target == "groups":
+                    if not needs_user_info:
                         text = template
                     else:
                         user_info = await udm.get_full_user_info(user_id)
@@ -1204,11 +1224,14 @@ async def on_confirm_broadcast_send(callback: CallbackQuery, button: Button, man
                 caption_template = payload.get("caption") or ""
                 followup_template = payload.get("followup_text") or ""
                 media_kind = str(kind or "")
+                needs_media_info = target != "groups" and (
+                    _has_template_placeholders(caption_template) or _has_template_placeholders(followup_template)
+                )
                 if file_id:
                     for user_id in user_ids:
                         caption = caption_template
                         followup = followup_template
-                        if target != "groups" and (caption or followup):
+                        if needs_media_info:
                             user_info = await udm.get_full_user_info(user_id)
                             if user_info:
                                 if caption:
@@ -1226,9 +1249,9 @@ async def on_confirm_broadcast_send(callback: CallbackQuery, button: Button, man
 
             await bot.send_message(admin_id, f"✅ Рассылка запущена. Поставлено задач: {sent_count}")
         except Exception as e:
-            await bot.send_message(admin_id, f"❌ Ошибка при рассылке: {e}")
+            await bot.send_message(admin_id, f"❌ Ошибка при рассылке: {html.escape(str(e), quote=False)}")
 
-    asyncio.create_task(_process_broadcast())
+    _spawn_background_task(_process_broadcast())
     await manager.switch_to(Admin.menu)
 
 
@@ -1284,10 +1307,11 @@ async def get_user_manage_data(dialog_manager: DialogManager, **kwargs: Any) -> 
 
     return {
         "user_info_text": (
-            f"👤 <b>Пользователь:</b> <code>{user_info.get('user_id')}</code> (@{user_info.get('username')})\n"
-            f"🎓 <b>Группа:</b> {user_info.get('group') or 'Не установлена'}\n"
-            f"📅 <b>Регистрация:</b> {user_info.get('reg_date')}\n"
-            f"🏃‍♂️ <b>Последняя активность:</b> {user_info.get('last_active')}"
+            f"👤 <b>Пользователь:</b> <code>{user_info.get('user_id')}</code> "
+            f"(@{html.escape(str(user_info.get('username')))})\n"
+            f"🎓 <b>Группа:</b> {html.escape(str(user_info.get('group') or 'Не установлена'))}\n"
+            f"📅 <b>Регистрация:</b> {html.escape(str(user_info.get('reg_date')))}\n"
+            f"🏃‍♂️ <b>Последняя активность:</b> {html.escape(str(user_info.get('last_active')))}"
         )
     }
 
@@ -1335,9 +1359,9 @@ async def on_force_update_schedule(callback: CallbackQuery, button: Button, mana
                 "✅ <b>Обновление завершено!</b>\nЕсли были изменения, уведомления отправлены админам.",
             )
         except Exception as e:
-            await bot.send_message(admin_id, f"❌ Критическая ошибка при обновлении: {e}")
+            await bot.send_message(admin_id, f"❌ Критическая ошибка при обновлении: {html.escape(str(e), quote=False)}")
 
-    asyncio.create_task(_process_force_update())
+    _spawn_background_task(_process_force_update())
 
 
 async def on_clear_cache(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
@@ -1367,7 +1391,9 @@ async def on_clear_cache(callback: CallbackQuery, button: Button, manager: Dialo
 
     # Показываем только первые 5 файлов
     files_to_show = files_before[:5]
-    files_text_before = "\n".join([f"   • {f}" for f in files_to_show]) if files_to_show else "   • Нет файлов"
+    files_text_before = (
+        "\n".join([f"   • {html.escape(str(f), quote=False)}" for f in files_to_show]) if files_to_show else "   • Нет файлов"
+    )
     if len(files_before) > 5:
         files_text_before += f"\n   ... и еще {len(files_before) - 5} файлов"
 
@@ -1400,7 +1426,7 @@ async def on_cancel_generation(callback: CallbackQuery) -> None:
     """Отменяет генерацию изображений."""
     from core.config import ADMIN_IDS
 
-    if not callback.from_user or (ADMIN_IDS and callback.from_user.id not in ADMIN_IDS):
+    if not callback.from_user or not ADMIN_IDS or callback.from_user.id not in ADMIN_IDS:
         await callback.answer("⛔ Доступ запрещён", show_alert=True)
         return
 
@@ -1457,7 +1483,7 @@ async def on_message_to_user_input(message: Message, message_input: MessageInput
         await message.answer(f"✅ Сообщение отправлено пользователю {user_id}")
         await manager.switch_to(Admin.user_manage)
     except Exception as e:
-        await message.answer(f"❌ Ошибка при отправке: {str(e)}")
+        await message.answer(f"❌ Ошибка при отправке: {html.escape(str(e), quote=False)}")
 
 
 async def on_admin_dialog_start(start_data: object, manager: DialogManager) -> None:

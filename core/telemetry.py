@@ -71,7 +71,7 @@ def setup_telemetry(
     enable_metrics: bool = True,
     enable_logs: bool = True,
 ) -> Optional[TelemetryHandles]:
-    base_endpoint = endpoint or "http://otel-collector:4318"
+    base_endpoint = (endpoint or "http://otel-collector:4318").strip().rstrip("/")
 
     if endpoint is not None and not _is_endpoint_reachable(base_endpoint):
         LOG.warning("OTLP endpoint %s is unreachable; telemetry disabled.", base_endpoint)
@@ -135,12 +135,24 @@ def setup_telemetry(
 
     except Exception as exc:  # pragma: no cover
         LOG.error("Failed to initialize OpenTelemetry: %s", exc, exc_info=True)
+        shutdown_telemetry(
+            TelemetryHandles(
+                tracer_provider=tracer_provider,
+                meter_provider=meter_provider,
+                logger_provider=logger_provider,
+                log_handler=log_handler,
+            )
+        )
         return None
 
 
 def shutdown_telemetry(handles: Optional[TelemetryHandles]) -> None:
     if handles is None:
         return
+
+    root_logger = logging.getLogger()
+    if handles.log_handler and handles.log_handler in root_logger.handlers:
+        root_logger.removeHandler(handles.log_handler)
 
     if handles.tracer_provider:
         try:
@@ -159,7 +171,3 @@ def shutdown_telemetry(handles: Optional[TelemetryHandles]) -> None:
             handles.logger_provider.shutdown()
         except Exception:  # pragma: no cover
             LOG.exception("Error shutting down logger provider")
-
-    root_logger = logging.getLogger()
-    if handles.log_handler and handles.log_handler in root_logger.handlers:
-        root_logger.removeHandler(handles.log_handler)

@@ -26,6 +26,7 @@ from core.metrics import (
 from core.time_utils import now_msk_naive
 
 logger = logging.getLogger(__name__)
+_WEEKDAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
 class ActivityLoggingMiddleware(BaseMiddleware):
@@ -36,6 +37,7 @@ class ActivityLoggingMiddleware(BaseMiddleware):
     def __init__(self):
         self.last_user_actions = {}  # Для отслеживания интервалов между действиями
         self.active_sessions: dict[str, float] = {}
+        self._last_session_cleanup: float = 0.0
 
     async def __call__(
         self,
@@ -117,7 +119,7 @@ class ActivityLoggingMiddleware(BaseMiddleware):
         # Получаем текущий час и день недели
         now = now_msk_naive()
         hour_of_day = str(now.hour)
-        day_of_week = now.strftime("%A").lower()
+        day_of_week = _WEEKDAY_NAMES[now.weekday()]
 
         # Обновляем метрики
         self._update_metrics(
@@ -260,10 +262,11 @@ class ActivityLoggingMiddleware(BaseMiddleware):
         if action == "command" and user_id not in self.last_user_actions:
             NEW_USERS_DAILY.labels(registration_source="bot_usage", user_type=user_type).inc()
 
-        # Активные сессии: O(1) на событие, редкая очистка вместо полного обхода.
-        now_ts = time.time()
+        # Активные сессии: O(1) на событие, периодическая очистка вместо полного обхода.
+        now_ts = time.monotonic()
         self.active_sessions[user_id] = now_ts
-        if len(self.active_sessions) > 1000 and len(self.active_sessions) % 100 == 0:
+        if len(self.active_sessions) > 1000 and (now_ts - self._last_session_cleanup) >= 60.0:
             cutoff = now_ts - 3600
             self.active_sessions = {uid: ts for uid, ts in self.active_sessions.items() if ts >= cutoff}
+            self._last_session_cleanup = now_ts
         ACTIVE_SESSIONS.labels(user_type=user_type).set(len(self.active_sessions))

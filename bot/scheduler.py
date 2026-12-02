@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from aiogram import Bot
-from aiogram.types import CallbackQuery, FSInputFile
+from aiogram.types import FSInputFile
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from redis.asyncio.client import Redis
 
@@ -204,7 +204,7 @@ async def _should_show_gost_lab_promo(
     lessons: list[dict[str, Any]],
 ) -> bool:
     """Показывает футер про ГОСТ-отчёт студентам в ЛС при наличии лаб/практ/курс не чаще 1 раза в 4 дня."""
-    if user_id <= 0 or user_type == "teacher" or not has_reportable_lessons(lessons):
+    if user_id <= 0 or user_type != "student" or not has_reportable_lessons(lessons):
         return False
     redis_client = getattr(timetable_manager, "redis", None)
     if redis_client is None:
@@ -242,52 +242,57 @@ async def evening_broadcast(user_data_manager: UserDataManager, timetable_manage
     processed_count = 0
 
     for user_id, group_name, lang, user_type in targets:
-        if not user_type:
-            user_type = "student"
+        try:
+            if not user_type:
+                user_type = "student"
 
-        if user_type == "teacher":
-            schedule_info = await timetable_manager.get_teacher_schedule(group_name, target_date=tomorrow.date())
-        else:
-            schedule_info = await timetable_manager.get_schedule_for_day(group_name, target_date=tomorrow.date())
-
-        schedule_info = await _safe_apply_user_rules(user_data_manager, timetable_manager, user_id, group_name, schedule_info)
-        lessons = list((schedule_info or {}).get("lessons") or [])
-        has_lessons = bool(schedule_info and not schedule_info.get("error") and lessons)
-
-        user_forecast = await _fetch_window_weather(weather_api, tomorrow, lessons, lang or "ru", weather_cache)
-        intro_text = generate_evening_intro(
-            user_forecast,
-            target_date=tomorrow,
-            user_type=user_type,
-            lang=lang,
-            lessons=lessons if has_lessons else None,
-        )
-
-        if has_lessons and schedule_info:
             if user_type == "teacher":
-                text_body = format_teacher_schedule_text(schedule_info, lang=lang)
+                schedule_info = await timetable_manager.get_teacher_schedule(group_name, target_date=tomorrow.date())
             else:
-                text_body = format_schedule_text(schedule_info, lang=lang)
-        else:
-            text_body = i18n.get("fmt_no_lessons", lang)
+                schedule_info = await timetable_manager.get_schedule_for_day(group_name, target_date=tomorrow.date())
 
-        show_gost_promo = await _should_show_gost_lab_promo(
-            timetable_manager, user_id, user_type, lessons if has_lessons else []
-        )
-        footer = (
-            "\n\n<tg-spoiler><i>Настроить рассылку чата: /group</i></tg-spoiler>"
-            if user_id < 0
-            else get_footer_with_promo(lang, show_gost_lab_promo=show_gost_promo)
-        )
-        text = f"{intro_text}{text_body}{footer}"
+            schedule_info = await _safe_apply_user_rules(
+                user_data_manager, timetable_manager, user_id, group_name, schedule_info
+            )
+            lessons = list((schedule_info or {}).get("lessons") or [])
+            has_lessons = bool(schedule_info and not schedule_info.get("error") and lessons)
 
-        await asyncio.to_thread(send_message_task.send, user_id, text)
-        TASKS_SENT_TO_QUEUE.labels(actor_name="send_message_task").inc()
-        processed_count += 1
+            user_forecast = await _fetch_window_weather(weather_api, tomorrow, lessons, lang or "ru", weather_cache)
+            intro_text = generate_evening_intro(
+                user_forecast,
+                target_date=tomorrow,
+                user_type=user_type,
+                lang=lang,
+                lessons=lessons if has_lessons else None,
+            )
 
-        if processed_count % 50 == 0:
-            await asyncio.sleep(0)
-            logger.debug(f"Вечерняя рассылка: обработано {processed_count}/{len(targets)} получателей")
+            if has_lessons and schedule_info:
+                if user_type == "teacher":
+                    text_body = format_teacher_schedule_text(schedule_info, lang=lang)
+                else:
+                    text_body = format_schedule_text(schedule_info, lang=lang)
+            else:
+                text_body = i18n.get("fmt_no_lessons", lang)
+
+            show_gost_promo = await _should_show_gost_lab_promo(
+                timetable_manager, user_id, user_type, lessons if has_lessons else []
+            )
+            footer = (
+                "\n\n<tg-spoiler><i>Настроить рассылку чата: /group</i></tg-spoiler>"
+                if user_id < 0
+                else get_footer_with_promo(lang, show_gost_lab_promo=show_gost_promo)
+            )
+            text = f"{intro_text}{text_body}{footer}"
+
+            await asyncio.to_thread(send_message_task.send, user_id, text)
+            TASKS_SENT_TO_QUEUE.labels(actor_name="send_message_task").inc()
+            processed_count += 1
+
+            if processed_count % 50 == 0:
+                await asyncio.sleep(0)
+                logger.debug(f"Вечерняя рассылка: обработано {processed_count}/{len(targets)} получателей")
+        except Exception as exc:
+            logger.error(f"Вечерняя рассылка: ошибка для получателя {user_id}: {exc}")
 
     logger.info(f"Вечерняя рассылка: завершено. Обработано {processed_count} получателей")
 
@@ -313,46 +318,51 @@ async def morning_summary_broadcast(user_data_manager: UserDataManager, timetabl
     processed_count = 0
 
     for user_id, group_name, lang, user_type in targets:
-        if not user_type:
-            user_type = "student"
+        try:
+            if not user_type:
+                user_type = "student"
 
-        if user_type == "teacher":
-            schedule_info = await timetable_manager.get_teacher_schedule(group_name, target_date=today.date())
-        else:
-            schedule_info = await timetable_manager.get_schedule_for_day(group_name, target_date=today.date())
-
-        schedule_info = await _safe_apply_user_rules(user_data_manager, timetable_manager, user_id, group_name, schedule_info)
-        lessons = list((schedule_info or {}).get("lessons") or [])
-        user_forecast = await _fetch_window_weather(weather_api, today, lessons, lang or "ru", weather_cache)
-        intro_text = generate_morning_intro(
-            user_forecast,
-            user_type=user_type,
-            lang=lang,
-            lessons=lessons or None,
-            target_date=today.date(),
-        )
-
-        if schedule_info and not schedule_info.get("error"):
             if user_type == "teacher":
-                schedule_text = format_teacher_schedule_text(schedule_info, lang=lang)
+                schedule_info = await timetable_manager.get_teacher_schedule(group_name, target_date=today.date())
             else:
-                schedule_text = format_schedule_text(schedule_info, lang=lang)
-        else:
-            schedule_text = i18n.get("fmt_no_lessons", lang)
+                schedule_info = await timetable_manager.get_schedule_for_day(group_name, target_date=today.date())
 
-        footer = (
-            "\n\n<tg-spoiler><i>Настроить рассылку чата: /group</i></tg-spoiler>"
-            if user_id < 0
-            else get_footer_with_promo(lang)
-        )
-        text = f"{intro_text}\n{schedule_text}{footer}"
-        await asyncio.to_thread(send_message_task.send, user_id, text)
-        TASKS_SENT_TO_QUEUE.labels(actor_name="send_message_task").inc()
-        processed_count += 1
+            schedule_info = await _safe_apply_user_rules(
+                user_data_manager, timetable_manager, user_id, group_name, schedule_info
+            )
+            lessons = list((schedule_info or {}).get("lessons") or [])
+            user_forecast = await _fetch_window_weather(weather_api, today, lessons, lang or "ru", weather_cache)
+            intro_text = generate_morning_intro(
+                user_forecast,
+                user_type=user_type,
+                lang=lang,
+                lessons=lessons or None,
+                target_date=today.date(),
+            )
 
-        if processed_count % 50 == 0:
-            await asyncio.sleep(0)
-            logger.debug(f"Утренняя рассылка: обработано {processed_count}/{len(targets)} получателей")
+            if schedule_info and not schedule_info.get("error"):
+                if user_type == "teacher":
+                    schedule_text = format_teacher_schedule_text(schedule_info, lang=lang)
+                else:
+                    schedule_text = format_schedule_text(schedule_info, lang=lang)
+            else:
+                schedule_text = i18n.get("fmt_no_lessons", lang)
+
+            footer = (
+                "\n\n<tg-spoiler><i>Настроить рассылку чата: /group</i></tg-spoiler>"
+                if user_id < 0
+                else get_footer_with_promo(lang)
+            )
+            text = f"{intro_text}\n{schedule_text}{footer}"
+            await asyncio.to_thread(send_message_task.send, user_id, text)
+            TASKS_SENT_TO_QUEUE.labels(actor_name="send_message_task").inc()
+            processed_count += 1
+
+            if processed_count % 50 == 0:
+                await asyncio.sleep(0)
+                logger.debug(f"Утренняя рассылка: обработано {processed_count}/{len(targets)} получателей")
+        except Exception as exc:
+            logger.error(f"Утренняя рассылка: ошибка для получателя {user_id}: {exc}")
 
     logger.info(f"Утренняя рассылка: завершено. Отправлено сообщений: {processed_count}")
 
@@ -429,8 +439,11 @@ async def minutely_reminders_checker(
                         end_time = datetime.strptime(end_raw, "%H:%M").time()
                         end_dt = MOSCOW_TZ.localize(datetime.combine(today, end_time))
                         if end_dt.hour == now.hour and end_dt.minute == now.minute:
-                            is_last = i == len(sorted_lessons) - 1
-                            next_lesson = sorted_lessons[i + 1] if not is_last else None
+                            next_lesson = next(
+                                (cand for cand in sorted_lessons[i + 1 :] if (cand.get("start_time_raw") or "") >= end_raw),
+                                None,
+                            )
+                            is_last = next_lesson is None
                             break_dur = None
                             if next_lesson:
                                 n_start_raw = next_lesson.get("start_time_raw", "")
@@ -496,7 +509,9 @@ async def monitor_schedule_changes(user_data_manager: UserDataManager, redis_cli
         logger.critical("Schedule parse failed after retries; keeping the previous schedule.")
         return
 
-    # For race condition: Use Redis lock
+    # For race condition: Use Redis lock only for cache update and manager swap
+    swap_old_manager: TimetableManager | None = None
+    swap_new_manager: TimetableManager | None = None
     async with redis_client.lock("timetable_manager_update_lock", timeout=300, blocking_timeout=120):
         old_hash = (await redis_client.get(REDIS_SCHEDULE_HASH_KEY) or b"").decode()
         if is_unchanged_result(new_schedule_data):
@@ -524,7 +539,7 @@ async def monitor_schedule_changes(user_data_manager: UserDataManager, redis_cli
         if new_hash != old_hash:
             logger.warning(f"ОБНАРУЖЕНЫ ИЗМЕНЕНИЯ В РАСПИСАНИИ! Старый хеш: {old_hash}, Новый: {new_hash}")
 
-            old_manager = global_timetable_manager_instance
+            swap_old_manager = global_timetable_manager_instance
             # Создаем новый менеджер с обновленными данными
             new_manager = TimetableManager(new_schedule_data, redis_client)
             new_manager.set_semester_settings_manager(SemesterSettingsManager(user_data_manager.async_session_maker))
@@ -537,44 +552,13 @@ async def monitor_schedule_changes(user_data_manager: UserDataManager, redis_cli
             global_timetable_manager_instance = new_manager
             if manager_ref is not None:
                 manager_ref.set(new_manager)
-            changed_groups = None
-            if old_manager is not None and old_manager is not new_manager:
-                try:
-                    changed_groups = await send_schedule_diff_notifications(user_data_manager, old_manager, new_manager)
-                except Exception as e:
-                    logger.warning(f"Не удалось отправить diff-уведомления: {e}")
+            swap_new_manager = new_manager
             try:
                 from core.metrics import LAST_DATA_UPDATE
 
                 LAST_DATA_UPDATE.labels(data_type="schedule").set(datetime.now(MOSCOW_TZ).timestamp())
             except Exception:
                 pass
-
-            # Инвалидируем кэш изображений точечно по изменившимся группам.
-            try:
-                from core.image_cache_manager import invalidate_all_generated_images, invalidate_generated_images_for_groups
-
-                if changed_groups:
-                    await invalidate_generated_images_for_groups(redis_client, changed_groups)
-                elif changed_groups is None:
-                    # Diff не удался — безопаснее очистить всё, чем отдать старое.
-                    await invalidate_all_generated_images(redis_client)
-            except Exception as e:
-                logger.warning(f"Не удалось очистить кэш изображений: {e}")
-
-            # Уведомляем администраторов о обновлении
-            try:
-                admin_users = await user_data_manager.get_admin_users()
-                admin_message = (
-                    "🔄 <b>Расписание обновлено</b>\n\n"
-                    "Обнаружены изменения в расписании.\n"
-                    "Кэш изображений сброшен, новые картинки будут сгенерированы по запросу."
-                )
-                for admin_id in admin_users:
-                    await asyncio.to_thread(send_message_task.send, admin_id, admin_message)
-                    TASKS_SENT_TO_QUEUE.labels(actor_name="send_message_task").inc()
-            except Exception as e:
-                logger.warning(f"Не удалось уведомить администраторов: {e}")
         else:
             logger.info("Изменений в расписании не обнаружено.")
             await refresh_schedule_cache_ttl(redis_client)
@@ -586,6 +570,40 @@ async def monitor_schedule_changes(user_data_manager: UserDataManager, redis_cli
             await redis_client.set(REDIS_LAST_UPDATE_KEY, str(int(updated_at)))
         except Exception:
             pass
+
+    if swap_new_manager is not None:
+        changed_groups = None
+        if swap_old_manager is not None and swap_old_manager is not swap_new_manager:
+            try:
+                changed_groups = await send_schedule_diff_notifications(user_data_manager, swap_old_manager, swap_new_manager)
+            except Exception as e:
+                logger.warning(f"Не удалось отправить diff-уведомления: {e}")
+
+        # Инвалидируем кэш изображений точечно по изменившимся группам.
+        try:
+            from core.image_cache_manager import invalidate_all_generated_images, invalidate_generated_images_for_groups
+
+            if changed_groups:
+                await invalidate_generated_images_for_groups(redis_client, changed_groups)
+            elif changed_groups is None:
+                # Diff не удался — безопаснее очистить всё, чем отдать старое.
+                await invalidate_all_generated_images(redis_client)
+        except Exception as e:
+            logger.warning(f"Не удалось очистить кэш изображений: {e}")
+
+        # Уведомляем администраторов о обновлении
+        try:
+            admin_users = await user_data_manager.get_admin_users()
+            admin_message = (
+                "🔄 <b>Расписание обновлено</b>\n\n"
+                "Обнаружены изменения в расписании.\n"
+                "Кэш изображений сброшен, новые картинки будут сгенерированы по запросу."
+            )
+            for admin_id in admin_users:
+                await asyncio.to_thread(send_message_task.send, admin_id, admin_message)
+                TASKS_SENT_TO_QUEUE.labels(actor_name="send_message_task").inc()
+        except Exception as e:
+            logger.warning(f"Не удалось уведомить администраторов: {e}")
 
 
 # --- Резервные копии расписания ---
@@ -638,7 +656,7 @@ async def _send_backup_to_telegram(bot: Bot, backup_path: Path) -> None:
         return
     gz_path = compress_file_gzip(backup_path)
     size_kb = max(1, gz_path.stat().st_size // 1024)
-    caption = f"📎 Резервная копия БД: <code>{gz_path.name}</code> ({size_kb} KB)"
+    caption = f"📎 Резервная копия БД: <code>{html.escape(gz_path.name)}</code> ({size_kb} KB)"
     for chat_id in recipients:
         try:
             await bot.send_document(chat_id=chat_id, document=FSInputFile(gz_path), caption=caption, parse_mode="HTML")
@@ -754,8 +772,6 @@ async def send_schedule_diff_notifications(
                 groups_to_users.setdefault((group_name, lang), []).append(user_id)
 
         # Проверяем изменения для каждой группы на следующие несколько дней
-        from datetime import date, timedelta
-
         from core.audit_manager import AuditManager
 
         audit_manager = AuditManager(user_data_manager.async_session_maker)
@@ -764,6 +780,7 @@ async def send_schedule_diff_notifications(
 
         total_notifications_sent = 0
         groups_with_changes = set()  # Отслеживаем группы с изменениями
+        recorded_audits: set[tuple[str, Any]] = set()
         processed_groups_count = 0
 
         for (group_name, lang), user_ids in groups_to_users.items():
@@ -789,13 +806,16 @@ async def send_schedule_diff_notifications(
                         group_has_changes = True
                         groups_with_changes.add(group_name)  # Добавляем группу в список с изменениями
 
-                        # Сохраняем аудит-лог изменений в базе данных
-                        await audit_manager.record_changes(
-                            target_name=group_name,
-                            schedule_date=check_date,
-                            changes=diff.changes,
-                            target_type="group",
-                        )
+                        # Сохраняем аудит-лог изменений в базе данных (один раз на пару группа+дата)
+                        audit_key = (group_name, check_date)
+                        if audit_key not in recorded_audits:
+                            recorded_audits.add(audit_key)
+                            await audit_manager.record_changes(
+                                target_name=group_name,
+                                schedule_date=check_date,
+                                changes=diff.changes,
+                                target_type="group",
+                            )
 
                         message = ScheduleDiffFormatter.format_group_diff(diff, lang=lang)
 
@@ -807,7 +827,10 @@ async def send_schedule_diff_notifications(
                                 total_notifications_sent += 1
 
                             logger.info(
-                                f"Отправлены дифф-уведомления для группы {group_name} на {check_date}: {len(user_ids)} пользователей"
+                                "Отправлены дифф-уведомления для группы %s на %s: %d пользователей",
+                                group_name,
+                                check_date,
+                                len(user_ids),
                             )
 
                 except Exception as e:

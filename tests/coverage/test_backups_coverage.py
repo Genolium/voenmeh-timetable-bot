@@ -210,7 +210,7 @@ def test_maybe_decompress_gzip_compressed(tmp_path):
 
 def test_compress_file_gzip(tmp_path):
     sql = tmp_path / "db_backup.sql"
-    sql.write_text("SELECT 42;\n", encoding="utf-8")
+    sql.write_bytes(b"SELECT 42;\n")
     gz_path = backups.compress_file_gzip(sql)
     assert gz_path == tmp_path / "db_backup.sql.gz"
     with gzip.open(gz_path, "rb") as handle:

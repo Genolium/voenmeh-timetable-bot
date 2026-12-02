@@ -2,6 +2,7 @@
 Модуль для генерации автоматических отчётов по статистике для администраторов.
 """
 
+import html as html_lib
 import logging
 import math
 import os
@@ -431,8 +432,6 @@ class AdminReportsGenerator:
     ) -> str:
         """Форматирует ежедневный отчёт."""
 
-        import html as html_lib
-
         top_groups_text = "\n".join(
             [f"  • {html_lib.escape(str(g or 'Не указана'))}: {c} пользователей" for g, c in top_groups[:5]]
         )
@@ -445,7 +444,9 @@ class AdminReportsGenerator:
             f"  • Напоминания о парах: {subs_breakdown.get('reminders', 0)}"
         )
 
-        group_dist_text = "\n".join([f"  • {category}: {count} групп" for category, count in group_dist.items()])
+        group_dist_text = "\n".join(
+            [f"  • {html_lib.escape(str(category))}: {count} групп" for category, count in group_dist.items()]
+        )
         if not group_dist_text:
             group_dist_text = "  • Нет данных"
 
@@ -475,7 +476,9 @@ class AdminReportsGenerator:
         # Формирование блока популярных функций
         top_features_list = top_features or []
         if top_features_list:
-            top_features_text = "\n".join([f"  • {name}: <b>{count}</b>" for _, name, count in top_features_list])
+            top_features_text = "\n".join(
+                [f"  • {html_lib.escape(str(name))}: <b>{count}</b>" for _, name, count in top_features_list]
+            )
         else:
             top_features_text = "  • Нет данных за сутки"
 
@@ -534,8 +537,6 @@ class AdminReportsGenerator:
     ) -> str:
         """Форматирует еженедельный отчёт."""
 
-        import html as html_lib
-
         top_groups_text = "\n".join(
             [f"  • {html_lib.escape(str(g or 'Не указана'))}: {c} пользователей" for g, c in top_groups[:5]]
         )
@@ -578,8 +579,6 @@ class AdminReportsGenerator:
     ) -> str:
         """Форматирует ежемесячный отчёт."""
 
-        import html as html_lib
-
         top_groups_text = "\n".join(
             [f"  • {html_lib.escape(str(g or 'Не указана'))}: {c} пользователей" for g, c in top_groups[:5]]
         )
@@ -608,7 +607,7 @@ class AdminReportsGenerator:
   • Среднесуточная активность: <b>{prometheus_metrics.get('avg_daily_users', 0)}</b>
 
 🏆 <b>Популярные функции</b>
-  • {', '.join(prometheus_metrics.get('top_features', ['Нет данных']))}
+  • {', '.join(html_lib.escape(str(f)) for f in prometheus_metrics.get('top_features', ['Нет данных']))}
 
 <i>Отчёт сгенерирован автоматически</i>
 """
@@ -653,7 +652,7 @@ async def send_daily_reports(bot: Bot, user_data_manager: UserDataManager) -> No
                     await bot.send_document(
                         chat_id=admin_id,
                         document=document,
-                        caption=f"📦 <b>Резервная копия БД</b> ({today})\n<code>{backup_path.name}</code>",
+                        caption=f"📦 <b>Резервная копия БД</b> ({today})\n<code>{html_lib.escape(backup_path.name)}</code>",
                         parse_mode="HTML",
                     )
                     logger.info(f"Database backup sent to admin {admin_id}")

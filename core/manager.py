@@ -361,9 +361,13 @@ class TimetableManager:
 
     def _get_normalized_teachers_map(self) -> dict[str, str]:
         cache = getattr(self, "_normalized_teachers_cache", None)
-        if cache is None or len(cache) != len(self._teachers_index):
+        source_index = getattr(self, "_normalized_teachers_source", None)
+        source_len = getattr(self, "_normalized_teachers_source_len", -1)
+        if cache is None or source_index is not self._teachers_index or source_len != len(self._teachers_index):
             cache = {self._normalize_teacher_key(k): k for k in self._teachers_index.keys()}
             self._normalized_teachers_cache = cache
+            self._normalized_teachers_source = self._teachers_index
+            self._normalized_teachers_source_len = len(self._teachers_index)
         return cache
 
     def resolve_canonical_teacher(self, raw_name: str) -> str | None:
@@ -527,15 +531,18 @@ class TimetableManager:
         return gzip.compress(serialized, compresslevel=6)
 
     def _decompress_data(self, compressed_data: bytes) -> dict:
-        """Разжимает данные из Redis."""
+        """Разжимает данные из Redis с защитой от битого gzip и gzip-бомбы."""
         if not self._use_compression:
             return cast(dict[Any, Any], json.loads(compressed_data.decode("utf-8")))
 
         try:
             decompressed = gzip.decompress(compressed_data)
-        except gzip.BadGzipFile:
+        except (gzip.BadGzipFile, EOFError, OSError):
             # Обратная совместимость с несжатым JSON.
-            return cast(dict[Any, Any], json.loads(compressed_data.decode("utf-8")))
+            try:
+                return cast(dict[Any, Any], json.loads(compressed_data.decode("utf-8")))
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise ValueError("Unsupported schedule cache format (JSON only)") from exc
 
         try:
             return cast(dict[Any, Any], json.loads(decompressed.decode("utf-8")))

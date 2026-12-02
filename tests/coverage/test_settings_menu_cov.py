@@ -25,7 +25,7 @@ def test_get_status_text_and_button_text():
     "channel,expected",
     [
         ("@my_channel", "https://t.me/my_channel"),
-        ("-1001234567890", "tg://resolve?domain=-1001234567890"),
+        ("-1001234567890", sm.news_channel_url()),
         ("plain_channel", "https://t.me/plain_channel"),
         ("https://t.me/already", "https://t.me/already"),
     ],

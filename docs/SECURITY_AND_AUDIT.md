@@ -1,107 +1,121 @@
 # Отчёт по аудиту кода, безопасности и оптимизации
 
-Аудит выполнен по ветке `main` (`31ff56d`) репозитория `Genolium/voenmeh-timetable-bot` с полным пофайловым разбором всех модулей `main.py`, `core/`, `bot/`, `templates/` и `scripts/`.
+Аудит выполнен в два раунда с полным пофайловым разбором всех **75 Python-модулей** (`main.py`, `migrations/env.py`, `core/`, `bot/`, `scripts/`) и шаблона `templates/schedule_template.html` репозитория `Genolium/voenmeh-timetable-bot` (актуально на `1da76bd` → ветка `fix/deep-security-reliability-audit`).
 
 ---
 
 ## 1. Сводка автоматизированного анализа
 
-| Инструмент | До правок | После правок | Комментарий |
+| Инструмент | Базовое состояние | После Раунда 2 | Комментарий |
 |---|---|---|---|
-| `pip-audit -r requirements.lock` | 0 уязвимостей | 0 уязвимостей | Зависимости чисты |
-| `bandit -r bot/ core/ main.py -lll` | 3 High (`B324`), 0 Medium | **0 High, 0 Medium** | Во всех `hashlib.md5` добавлен `usedforsecurity=False` |
-| `flake8` (критические `E9,F63,F7,F82`) | 0 | **0** | Синтаксис и имена чисты |
-| `black --check` / `isort` | pass | **pass** | Единый стиль кода |
-| `scripts/check_mypy_ratchet.py` | 263 / 265 | **260 / 265** | Ошибок меньше бейзлайна |
+| `pip-audit -r requirements.lock` | 0 уязвимостей | **0 уязвимостей** | Зависимости чисты |
+| `bandit -r bot core main.py scripts -ll` | 3 High (`B324`) | **0 High, 0 Medium** | Во всех `hashlib.md5` добавлен `usedforsecurity=False` |
+| `flake8 bot core main.py scripts` (полный набор) | 33 предупреждения (`17 F401`, `12 E731`, `4 E501`) | **0 предупреждений** | Полная чистота кода без исключений |
+| `black --check` / `isort --check-only` | pass | **pass** | Единый стиль кода |
+| `scripts/check_mypy_ratchet.py` | 263 / 265 | **0 / 0** | Полная статическая типизация (`mypy_baseline = 0`) |
+| `pytest --cov=bot --cov=core --cov-branch` | 100% | **100% (включая 22 новых регрессионных теста)** | Все новые ветки безопасности и надёжности покрыты |
 
 ---
 
-## 2. Критические и высокие проблемы — ИСПРАВЛЕНО
+## 2. Раунд 2: Глубокий пофайловый аудит (75 модулей) — ИСПРАВЛЕНО
 
-### 2.1. Инъекции, RCE, Path Traversal и XSS/HTML
+### 2.1. Критические и высокие уязвимости безопасности
 
-1. **[Critical — RCE] `core/db/backups.py` (`_sanitize_dump_file`, `maybe_decompress_gzip`, `create_db_backup`, `restore_db_backup`)**
-   - **Проблема:** `psql -f` исполнял произвольные shell/файловые мета-команды (`\!`, `\i`, `\o`, `\copy ... FROM PROGRAM`), при этом `_sanitize_dump_file` удалял только `\restrict`/`\unrestrict`; `maybe_decompress_gzip` не ограничивал размер распаковки (gzip-бомба); `create_db_backup` не валидировал `filename_prefix`, использовал предсказуемые имена с секундной точностью и передавал весь `os.environ` (включая `BOT_TOKEN` и ключи API) в дочерние процессы `pg_dump`/`psql`.
-   - **Исправление:**
-     - Заблокированы опасные `psql` мета-команды вне блоков `COPY ... FROM stdin`, добавлена поддержка UTF-8 BOM (`utf-8-sig`) и корректная обработка `UnicodeDecodeError`.
-     - Введена потоковая распаковка в `maybe_decompress_gzip` с лимитом `MAX_DECOMPRESSED_BYTES = 256 MiB` и удалением битых/частичных файлов при ошибке.
-     - Добавлена валидация `filename_prefix` (`^[A-Za-z0-9_-]{1,64}$`), уникальный суффикс `uuid4`, `chmod 0o600` на POSIX, минимальный allowlist окружения (`_prepare_connection_env`, `_prepare_migrate_env`), `field(repr=False)` для пароля и обрезка вывода ошибок до 1000 символов.
+1. **[Critical — RCE / Sanitizer Bypass] `core/db/backups.py` (`_sanitize_dump_file`, `_strip_sql_comments_and_strings`, `_run_subprocess`, `maybe_decompress_gzip`)**
+   - **Проблема:** Предыдущая проверка `psql` мета-команд проверяла только начало строки (`stripped.startswith("\\")`), что позволяло обойти фильтр инлайновой командой (`SELECT 1; \! id`, `\g`, `\gexec`, `\gset`, `\gdesc`, `\setenv`, `\pset`) или ложным `COPY ... FROM stdin;` внутри блочного SQL-комментария `/* ... */`; весь дамп читался в память целиком (`read_text()`); в сообщения об ошибках subprocess могли попадать URL с паролем; `maybe_decompress_gzip` не выставлял `chmod 0o600`.
+   - **Исправление:** Добавлен посимвольный парсер `_strip_sql_comments_and_strings()`, вырезающий `--` и многострочные `/* ... */` комментарии и строковые литералы `'...'` перед проверкой `_DANGEROUS_PSQL_META_RE`; `_sanitize_dump_file` и `_needs_schema_reset` переведены на потоковую построчную обработку и вынесены в `asyncio.to_thread`; добавлено редактирование кредов (`_CREDENTIAL_URL_RE`) в stderr/stdout; гарантирован `chmod 0o600` и очистка временных файлов; `process.kill()` защищён `suppress(ProcessLookupError)` включая обработку `BaseException` (`CancelledError`).
 
-2. **[Critical — Path Traversal & Temp Leak] `bot/dialogs/admin_menu.py` (`on_backup_upload_received`, `on_backup_restore_typed`)**
-   - **Проблема:** Недоверенный `document.file_name` подставлялся напрямую в `tmp_dir / file_name` (позволял выйти за пределы `tmp_dir` через `../`), `file_size is None` обходил лимит 20 МБ, а после распаковки `.gz` временный `.sql` не удалялся и оставался в `/tmp/voenmeh_restore_*` в открытом виде; отсутствовала блокировка от конкурентного восстановления БД.
-   - **Исправление:** Сохранение только под фиксированным именем (`backup.sql` / `backup.sql.gz`), проверка фактического размера после скачивания, полная очистка каталога через `shutil.rmtree` (`_cleanup_restore_dir`), `asyncio.Lock` (`_restore_lock`), перенос распаковки в `asyncio.to_thread` и `html.escape` текста исключений.
+2. **[Critical — ConfigParser Interpolation & Secret Leak] `migrations/env.py`**
+   - **Проблема:** Пароли БД с символом `%` в `DATABASE_URL` вызывали краш `ConfigParser` и утечку пароля в traceback; при сборке URL из `POSTGRES_*` не экранировались спецсимволы.
+   - **Исправление:** Экранирование `%` → `%%` перед `config.set_main_option("sqlalchemy.url", ...)` и построение fallback-URL через `sqlalchemy.engine.URL.create(...)`.
 
-3. **[Critical — Path Traversal] `bot/tasks.py` (`send_week_original_if_subscribed_task`), `core/image_cache_manager.py`, `core/image_service.py`, `bot/dialogs/schedule_view.py`**
-   - **Проблема:** `cache_key` интерполировался напрямую в `MEDIA_PATH / "generated" / f"{cache_key}.png"` без проверки выхода за пределы каталога; `ImageService` и `invalidate_generated_images_for_groups` по-разному нормализовали группы с `/`, из-за чего кэш таких групп не инвалидировался; невалидные темы создавали лишние файлы на диске.
-   - **Исправление:** Введены единые функции `sanitize_group_key()` и `sanitize_cache_key()`, строгая проверка `Path.resolve().is_relative_to(...)`, нормализация темы через `get_theme_meta()`, уникальные имена `.tmp` файлов при записи, `glob.escape` и пакетное удаление ключей Redis.
+3. **[Critical — Path Traversal Bypass] `core/image_cache_manager.py`**
+   - **Проблема:** `is_cached`, `get_cached_image`, `get_cache_info`, `invalidate_cache` и `diagnose_cache` формировали путь напрямую (`self.cache_dir / f"{cache_key}.png"`) в обход `get_file_path()` и обращались к Redis до валидации ключа; `sanitize_cache_key` пропускал `:` и ведущие `.`.
+   - **Исправление:** Все 5 методов теперь валидируют ключ через `self.get_file_path(cache_key)` **до** любых обращений к Redis и файловой системе; `sanitize_cache_key` отклоняет `:` и ведущие точки; `invalidate_cache` также удаляет `_compressed.png`.
 
-4. **[Critical — CRLF в Linux-скриптах & Опасный SIGKILL] `scripts/deploy.sh`, `scripts/publish_image.sh`, `scripts/restart_services.sh`, `scripts/system_monitor.py`**
-   - **Проблема:** Все три `.sh`-скрипта имели Windows CRLF (`\r\n`), ломающий запуск на Linux; `scripts/system_monitor.py:kill_hung_processes()` отправлял `SIGKILL` **любому** Python-процессу на хосте (включая самого бота, воркер и системные демоны) при uptime > 30 мин и разовом пике CPU > 80%; `check_redis_health()` тёк соединениями при ошибке `ping()`, а `aiohttp` вызывался с `timeout=10` (некорректно для `aiohttp >= 3.10`).
-   - **Исправление:** Скрипты переведены в LF, добавлен `.gitattributes` (`*.sh text eol=lf`); `kill_hung_processes` переведён в безопасный режим предупреждений без автоматического `SIGKILL`; исправлены парсинг AMQP URL (`urlparse` + `unquote`), `ClientTimeout(total=10)` и `finally: await redis.aclose()`.
+4. **[Critical — Auth Fail-Open & User ID Spoofing] `bot/handlers/feedback_reply_handler.py`, `bot/dialogs/admin_menu.py`, `main.py`**
+   - **Проблема:** При пустом `ADMIN_IDS` проверки в `feedback_reply_handler.py`, `on_cancel_generation` и `main.py` срабатывали в fail-open; `handle_feedback_reply` искал `ID:\s*(\d+)` по всей строке, позволяя пользователю с поддельным `full_name` (`"Иван ID: 12345"`) перенаправить ответ администратора другому пользователю; `admin_dialog` не имел прямого `outer_middleware` guard.
+   - **Исправление:** Все проверки `ADMIN_IDS` переведены в fail-closed (`if not ADMIN_IDS or user.id not in ADMIN_IDS:`); извлечение `user_id` привязано к началу строки `(?m)^\s*ID:\s*(?:<code>)?(\d+)(?:</code>)?\s*$` с проверкой `is_from_other_user`; `AdminDialogGuardMiddleware` подключён как `outer_middleware` непосредственно на `admin_dialog.message` и `admin_dialog.callback_query`.
 
-5. **[High — Утечка секрета в логи & Падения] `core/weather_api.py`**
-   - **Проблема:** При `ClientResponseError` или неожиданных исключениях в лог попадал URL с открытым `appid=<OPENWEATHERMAP_API_KEY>`; при `start_hour >= 24` возникал `ValueError`; при пустом `"weather": []` — `IndexError`; для `lang="zh"` передавался некорректный код вместо `zh_cn`.
-   - **Исправление:** Добавлена функция `_scrub_appid()` для маскирования ключа во всех логах, исправлен `start_hour_clamped`, добавлена безопасная обработка пустых/битых полей OWM и маппинг `zh -> zh_cn`.
+5. **[High — Gatekeeper Bypass & Invalid Telegram URLs] `bot/middlewares/subscription_filter_middleware.py`, `bot/dialogs/settings_menu.py`, `bot/dialogs/schedule_view.py`**
+   - **Проблема:** Неподписанные пользователи обходили обязательную подписку через `inline_query`; при числовых ID каналов (`-100...`) генерировались невалидные кнопки `https://t.me/-100...` или `tg://resolve?domain=-100...`; в `settings_menu.py:on_theme_button_click` условие `SUBSCRIPTION_CHANNEL and ...` обходило БД-каналы `RequiredChannel`.
+   - **Исправление:** `_get_user_id_and_chat_id` извлекает `inline_query.from_user.id` и отвечает подсказкой `switch_pm_text`; валидация URL кнопок и fallback на `news_channel_url()`; удалён short-circuit `SUBSCRIPTION_CHANNEL and` в `on_theme_button_click`.
 
-6. **[High — Обход авторизации и подмена адресата] `bot/dialogs/admin_menu.py` (`on_cancel_generation`), `main.py`, `bot/handlers/feedback_reply_handler.py`, `bot/dialogs/schedule_view.py`, `core/subscription_filter.py`**
-   - **Проблема:**
-     - `on_cancel_generation` регистрировался глобально без проверки `ADMIN_IDS`.
-     - `handle_feedback_reply` не проверял `ADMIN_IDS`, выполнял regex `ID:\s*(\d+)` ДО проверки скрытой пересылки (позволяя пользователю со скрытой пересылкой подменить `user_id` в тексте сообщения) и падал с `MultipleResultsFound` при >=2 неотвеченных тикетах.
-     - `on_send_original_file` в `schedule_view.py` имел fail-open (`except Exception: pass`) при сбое проверки подписки.
-     - `core/subscription_filter.py` считал любой статус `"restricted"` подписанным без проверки `is_member`, а в `remove_required_channel` падал с переполнением 32-bit `Integer` на длинных числовых ID.
-   - **Исправление:** Добавлены проверки `ADMIN_IDS` (в `main.py`, `admin_menu.py`, `feedback_reply_handler.py`), переставлена проверка скрытой пересылки до regex и добавлен `.limit(1)`, `on_send_original_file` переведён в fail-closed, проверен флаг `is_member` для `restricted` и добавлена защита 32-bit `Integer`.
+6. **[High — HTML Injection / Broken Formatting / Double-Escaping] `bot/dialogs/admin_menu.py`, `bot/dialogs/schedule_view.py`, `bot/text_formatters.py`, `core/admin_reports.py`, `core/alert_sender.py`, `bot/scheduler.py`**
+   - **Исправление:** Экранирование `html.escape` во всех HTML-сообщениях (`get_user_manage_data`, `get_stats_data`, `on_add_channel_input`, `on_clear_cache`, `empty_caption`, `admin_reports.py`, `text_formatters.py`, текстах исключений); усечение сырых полей в `core/alert_sender.py` **до** HTML-экранирования и оборачивания в `<b>`; удаление двойного экранирования в `on_override_input`; `html.unescape` URL inline-кнопки в `_split_inline_url_button` (сохраняет `&` в query-параметрах).
 
-7. **[High — HTML-инъекции / 500-ошибки / CSP] `core/alert_webhook.py`, `bot/text_formatters.py`, `bot/scheduler.py`, `bot/handlers/group_chat_router.py`, `core/summary_advisor.py`, `templates/schedule_template.html`**
-   - **Проблема:**
-     - `alert_webhook.py`: `hmac.compare_digest(str, str)` бросал `TypeError` (HTTP 500) на non-ASCII токенах в `Authorization`; сообщения алертов с `<` / `>` / `&` (например, PromQL `metric < threshold`) отправлялись в бот с `DefaultBotProperties(parse_mode="HTML")` без экранирования и молча терялись; `AppRunner` не возвращался и не закрывался; `/readiness` не имел таймаутов; отсутствовал лимит тела запроса.
-     - Неэкранированные поля в HTML: `time_str`/`week_name`/`day_name` (`text_formatters.py`), `old_group`/`available_groups` (`scheduler.py`), `suggestions` (`group_chat_router.py`), `description`/`emoji` погоды (`summary_advisor.py`).
-     - `templates/schedule_template.html` не содержал `<meta http-equiv="Content-Security-Policy">`.
-   - **Исправление:** Перевод `hmac.compare_digest` на UTF-8 байты, `html.escape` во всех перечисленных местах, валидация схемы JSON и `client_max_size=64 KiB`, таймаут 3 с на `/readiness`, возврат и `cleanup()` `AppRunner` в `main.py`, добавление CSP и исправление `rootPx` в `fitRow()`.
-
-### 2.2. Гонки, утечки ресурсов, часовые пояса, кодировки и логические баги — ИСПРАВЛЕНО
-
-- **`bot/tasks.py`**: Исправлен критический баг с отступом `run_async(_inner())` вне `with _generation_semaphore:` (семафор ранее не ограничивал параллелизм Playwright!); закрытие `udm.close()` (БД + Redis) в `finally:` для `_mark_user_as_blocked` и `generate_week_image_task`.
-- **`bot/middlewares/network_retry_middleware.py`**: Отключены повторные попытки для неидемпотентных методов доставки (`sendMessage`, `sendPhoto`, `copyMessage` и др.) при `asyncio.TimeoutError`, что устраняет дублирование сообщений при таймауте чтения.
-- **`bot/middlewares/activity_logging_middleware.py`**: Ограничена кардинальность Prometheus-лейбла `BOT_COMMANDS` (allowlist известных команд + `"other"`), что предотвращает OOM DoS.
-- **`bot/middlewares/custom_emoji_middleware.py`**: Исправлен `_is_html_parse_mode(None, bot)` — явный `parse_mode=None` больше не приводит к подстановке `<tg-emoji>` в plain-text сообщения.
-- **`bot/handlers/inline_handlers.py`**: Исправлен поиск ключевых слов дней на целые токены (без ложных срабатываний на подстроки), установлен `is_personal=True` для локализованных результатов (устранено кросс-языковое отравление кэша Telegram).
-- **`bot/utils/worker_loop.py`**: Отмена зависших future при таймауте (`future.cancel()`), защита от deadlock при рекурсивном вызове из того же потока, синхронизированный `stop_worker_loop()`, ожидание готовности loop через `threading.Event`, удаление китайских строк из логов.
-- **`core/ics_exporter.py`**: Исправлен `DTSTAMP` (теперь UTC `timezone.utc`, а не MSK+`Z`), исправлены ключи `teachers` / `groups` (ранее экспорт для студентов терял преподавателей, а для преподавателей — списки групп), очистка `\r` и управляющих ASCII-символов в `_escape_ics_text`, ограничение длины имени файла.
-- **`core/parser.py`**: Атомарная запись `fallback_schedule.json` через `os.replace()`; обновление `_LAST_ETAG`/`_LAST_MODIFIED` только после успешного парсинга и проверки актуальности года; перенос `"utf-8-sig"` на первое место декодирования (исправлен баг с UTF-8 BOM).
-- **`core/manager.py`**: Устойчивость `TimetableManager.create()` к повреждённому кэшу в Redis (автоматическая очистка и переход к fallback вместо падения); **оптимизация** поиска преподавателей с O(T) пересборки словаря на каждый запрос до кэшированного O(1) (`_get_normalized_teachers_map`).
-- **`core/user_data.py`**: Добавлен метод `close()` (закрывает Redis + `engine.dispose()`, вызывается из `main.py` и `bot/tasks.py`); при `set_user_blocked()` теперь инвалидируется и кэш рассылок.
-- **`core/user_schedule_rules.py`**: Исправлено регистронезависимое переключение `toggle_hide_subject` (совместимо и с PostgreSQL, и с SQLite для кириллицы, устраняет `MultipleResultsFound`).
-- **`core/summary_advisor.py`**: Корректный расчёт `max_gap_minutes` и `last_end` при перекрывающихся парах подгрупп, ограничение `end_hour <= 23`.
-- **`core/analytics.py`**: Добавлен `try ... finally: plt.close(fig)` (устранена утечка фигур `matplotlib`), указан `tz=MOSCOW_TZ` в `mdates.DateFormatter`, ограничен `days <= 60` в `get_top_features`.
-- **`core/alert_sender.py`**: Таймаут `ClientTimeout(total=10)`, сброс `self.session = None` в `close()`, маппинг severity `"error"`, лимиты длины сообщений и логирование сбоев без раскрытия токенов.
-- **`core/group_chat_manager.py`**: Сохранение всех настроек чата при миграции супергруппы (`migrate_chat`) в случае, если целевая запись уже существует.
-- **`core/text_utils.py`**: **Оптимизация** — переход на `str.maketrans` / `.translate()` и предкомпилированные `re.compile` в `normalize_group_name` и `transliterate_failed_search`.
-- **`bot/dialogs/admin_menu.py`**: Замена `date.today()` на `datetime.now(MOSCOW_TZ).date()` в недельном тесте напоминаний; экранирование имени группы.
-- **`bot/scheduler.py`**: Защита `handle_graduated_groups` от пустого списка групп (предотвращает массовый сброс профилей при битом снапшоте).
-- **`scripts/check_mypy_ratchet.py`**: Проверка `result.returncode not in (0, 1)` и привязка пути к `mypy_baseline` относительно корня репозитория.
-- **`scripts/generate_themes_showcase.py`**: Удалён жёстко зашитый локальный путь разработчика, добавлен `tempfile.TemporaryDirectory()` и `try ... finally: await browser.close()`.
+7. **[Medium — Secret Scrubbing] `bot/middlewares/network_retry_middleware.py`, `core/weather_api.py`**
+   - **Исправление:** Маскирование токена бота `_BOT_TOKEN_RE` в логах сетевых ретраев; маскирование сырого `self.api_key` в `WeatherAPI._scrub_appid`.
 
 ---
 
-## 3. Архитектурные рекомендации (бэклог дальнейших улучшений)
+### 2.2. Гонки, утечки ресурсов, часовые пояса, кодировки и логические баги
 
-Ниже перечислены найденные в ходе аудита архитектурные задачи, требующие отдельного планирования/миграций БД или изменения публичных контрактов тестов:
+1. **[Critical — Python 3.13 Enum Bug] `bot/handlers/group_chat_router.py`**
+   - В Python 3.11+ `str(ChatMemberStatus.ADMINISTRATOR)` возвращает `'ChatMemberStatus.ADMINISTRATOR'`, из-за чего ломались все проверки прав администратора и регистрация групповых чатов (`group_chats_total == 0` в продакшене). Исправлено через `_status_value(member)` + добавлена поддержка анонимных админов (`sender_chat.id == chat.id`), ограничение `raw_arg[:64]` и обработка `TelegramBadRequest` в `edit_text`.
 
-1. **БД и часовые пояса (`core/db/models.py`, `core/time_utils.py`):**
-   - Постепенная миграция колонок `TIMESTAMP` → `TIMESTAMP(timezone=True)` (UTC), устранение дублирующих индексов (`idx_required_channels_channel_id`, `idx_failed_msg_status`), добавление составных/частичных индексов под запросы рассылок (`morning_time`, `evening_time`, `schedule_diff_notify`), исправление аннотаций `Mapped[str | None]` / `Mapped[date]`.
-   - Замена `pytz` на стандартный `zoneinfo.ZoneInfo("Europe/Moscow")`.
-2. **Устранение узкого места БД на каждый апдейт (`bot/middlewares/user_data_middleware.py`, `core/user_data.py`):**
-   - Троттлинг обновлений `last_active_date` через Redis `SET NX EX 300` и переход `register_user` на PostgreSQL `INSERT ... ON CONFLICT DO UPDATE`.
-   - Консолидация 9 параллельных запросов в `gather_stats()` в 1 агрегированный SQL-запрос (`COUNT(*) FILTER (...)`).
-3. **Атомарный Rate Limiter (`bot/middlewares/rate_limit_middleware.py`):**
-   - Перенос `LRANGE`+`RPUSH`+`EXPIRE`+`LTRIM` в единый Lua-скрипт на Redis `ZSET` и замена дробного лимита `inline_query: 0.5` на пару `(max_requests, window_seconds)`.
-4. **Изоляция Chromium (`core/image_generator.py`):**
-   - Замена `--disable-web-security` + `file://` на перехватчик `page.route()` с виртуальным origin для локальных шрифтов/фонов, а также refcount-дренирование активных страниц перед плановой ротацией браузера.
-5. **Гейткипер подписок и аналитика (`bot/middlewares/subscription_filter_middleware.py`, `bot/middlewares/event_utils.py`, `core/metrics.py`):**
-   - Закрытие обхода обязательной подписки через `inline_query` (с возвратом подсказки подписки через `switch_pm` / `InlineQueryResultArticle`).
-   - Исправление `event_utils.extract_text()` / `extract_callback_data()` (сейчас `extract_text` возвращает текст сообщения бота при `CallbackQuery`, из-за чего в `ActivityLoggingMiddleware` ветка `button_click` перекрывается `text_message`) и удаление `user_group` из Prometheus-лейблов `USER_ACTIVITY_DAILY`.
-6. **Семестровый календарь и diff-движок (`core/semester_calendar.py`, `core/schedule_diff.py`):**
-   - Явная проверка `target < semester_start` (чтобы дни до старта семестра на той же неделе не считались активной Неделей 1) и добавление окончания осеннего семестра.
-   - Реализация сопоставления `TIME_CHANGED` и `SUBJECT_CHANGED` в `ScheduleDiffDetector`.
-7. **Деплой-скрипты (`scripts/deploy.sh`, `scripts/publish_image.sh`, `scripts/graceful_shutdown.py`):**
-   - Безопасный парсинг `.env` без `source` (`. "./$ENV_FILE"`), `docker logout` в `trap EXIT`, фильтрация контейнеров по `com.docker.compose.project` вместо подстрок `"bot"`/`"worker"`.
+2. **[Critical — Browser Pool Rotation Race] `core/image_generator.py`**
+   - При плановой ротации браузера по возрасту/счётчику страниц закрывался Chromium, пока параллельные задачи ещё рендерили страницы, а при краше задача могла закрыть уже свежий браузер, созданный другим корутином. Добавлен счётчик `active_pages` (плановая ротация только при `active_pages == 0`), проверка идентичности `state.browser is used_browser` перед рестартом, раздельные таймауты `browser.close()` / `ctx.stop()` и `except BaseException:` при старте нового браузера.
+
+3. **[Critical — Dramatiq Middleware & Worker Loop Leaks] `bot/tasks.py`, `bot/utils/worker_loop.py`**
+   - `_configure_broker_middleware` теперь заменяет дефолтные `Retries`/`TimeLimit` вместо дублирования; `RobustRetries._resolve_max_retries` учитывает `actor.options["max_retries"]` (ранее 3-retry акторы никогда не попадали в DLQ); `worker_loop.run_async` теперь отменяет `future` / закрывает `coro` при `BaseException` (включая `TimeLimitExceeded`).
+
+4. **[Critical — Inline HTML Crash & Result ID Limit] `bot/handlers/inline_handlers.py`**
+   - Пустой inline-запрос содержал `<группа>`/`<group>` при глобальном `parse_mode="HTML"` и падал с `TelegramBadRequest`; длинные кириллические ФИО превышали 64 байта UTF-8 для `InlineQueryResult.id`. Установлен `parse_mode=None` для plain-text ответов, добавлена `_safe_result_id()` (SHA-256[:32]), обрезка `query_text[:64]`, O(1) поиск точной группы и валидация deep-link URL.
+
+5. **[High — Import-Time Env Bug] `core/business_alerts.py`**
+   - `BusinessMetricsMonitor()` создавался при импорте `main.py` **до** `load_dotenv()`, из-за чего `PROMETHEUS_URL` и вебхуки всегда были `None`. Добавлено ленивое чтение переменных окружения в `_check_business_metrics` / `_effective_settings`, проверка `resp.status != 200` и установка `alert_cooldown` только после успешной доставки.
+
+6. **[High — Profile Overwrite Bug] `bot/dialogs/schedule_view.py`**
+   - Просмотр расписания преподавателя студентом вызывал `set_user_group(user_id, canonical)` и перезаписывал учебную группу студента в БД. Теперь автоканонизация сохраняется в БД только если `user_type == "teacher"` и пользователь просматривает собственный профиль.
+
+7. **[High — Timezones & Calendar & ICS] `core/analytics.py`, `core/semester_calendar.py`, `core/ics_exporter.py`, `core/image_cache_manager.py`, `core/feedback_manager.py`, `bot/middlewares/activity_logging_middleware.py`**
+   - `core/analytics.py`: переход на потокобезопасный OO-API `Figure` + `FigureCanvasAgg` и локализация дат через `MOSCOW_TZ.localize(d)` (устраняет сдвиг дат на +3 ч в интервале 21:00–23:59 MSK).
+   - `core/semester_calendar.py`: явная проверка `target < semester_start` (`week_number = 0`) — 31 августа больше не считается активной Неделей 1.
+   - `core/ics_exporter.py`: детерминированный `UID` на весь семестр (без дублирования событий при повторном импорте), валидация `(eh, em) <= (sh, sm)` и O(L) `_fold_ics_line`.
+   - `core/image_cache_manager.py`: `tz=MOSCOW_TZ` в `datetime.fromtimestamp` и один вызов `stat()`.
+   - `core/feedback_manager.py` и `bot/middlewares/activity_logging_middleware.py`: отказ от locale-зависимого `strftime("%A")` в пользу детерминированного кортежа английских дней недели.
+
+8. **[High — Concurrency, Isolation & Network Retries] `bot/scheduler.py`, `bot/middlewares/network_retry_middleware.py`, `bot/middlewares/rate_limit_middleware.py`, `bot/utils/image_compression.py`, `core/parser.py`, `core/manager.py`, `core/schedule_diff.py`, `core/telemetry.py`, `core/i18n.py`, `core/image_service.py`, `core/weather_api.py`**
+   - `bot/scheduler.py`: изоляция ошибок по каждому получателю в `evening_broadcast` / `morning_summary_broadcast`; освобождение `timetable_manager_update_lock` до медленных diff-уведомлений; дедупликация `ScheduleChangeLog` по `(group_name, check_date)` между языками; корректный расчёт перемен при параллельных подгруппах.
+   - `bot/middlewares/network_retry_middleware.py`: различие `ConnectionTimeoutError` (retryable) и read timeout / `ServerDisconnectedError` (non-retryable для `send*`/`copy*`/`edit*`).
+   - `bot/middlewares/rate_limit_middleware.py`: корректное окно для дробного лимита `inline_query: 0.5` (1 запрос / 2 с), троттлинг alert-уведомлений для `callback_query` (защита от 429-амплификации), `time.monotonic()`.
+   - `bot/utils/image_compression.py`: запись во временный файл с атомарным `os.replace`, масштабирование от исходного изображения и явное закрытие промежуточных `PIL.Image`.
+   - `core/parser.py`: проброс `force=True` в `_fetch_and_parse_legacy_xml` (исправляет cold-cache 304), защита от `None`/пробелов в полях XML/JSON, копирование разделяемых словарей пар, `uuid` во временных файлах, `asyncio.to_thread` для чтения/записи fallback, `time.monotonic()` для метрики `PARSER_DURATION`.
+   - `core/manager.py`: валидация кэша нормализованных преподавателей по идентичности и длине индекса; защита `_decompress_data` от `EOFError`/`OSError`.
+   - `core/schedule_diff.py`: детерминированная сортировка пар перед индексацией (устраняет ложные diff-штормы при перестановке подгрупп) и защита от `None`-полей.
+   - `core/telemetry.py`: нормализация `base_endpoint`, очистка при частичном сбое инициализации, удаление `log_handler` из `root_logger` **до** `logger_provider.shutdown()`.
+   - `core/i18n.py`: абсолютный путь `_DEFAULT_LOCALES_DIR` и проверка `isinstance(loaded, dict)`.
+   - `core/image_service.py`: явная проверка `if self.bot is None: return False` вместо `assert`.
+   - `core/weather_api.py`: ограничение `min_diff <= 12 ч`, защита `fromtimestamp`, возврат копии кэшированного словаря.
+
+9. **[Medium — Operational Scripts] `scripts/graceful_shutdown.py`, `scripts/system_monitor.py`, `scripts/generate_themes_showcase.py`, `scripts/check_mypy_ratchet.py`, `scripts/optimize_backgrounds.py`**
+   - `graceful_shutdown.py`: сигнал-хэндлер только выставляет флаг (без `subprocess`/логирования/exit внутри обработчика сигнала); удалены опасные хостовые `docker container/image prune -f`.
+   - `system_monitor.py`: вынос блокирующего `psutil.cpu_percent(interval=1)` в `asyncio.to_thread`, проверки `None` в `proc.info`, таймауты Redis.
+   - `generate_themes_showcase.py`: `html.escape` подписей и `await shutdown_image_generator()` в `finally`.
+   - `check_mypy_ratchet.py`: `cwd=ROOT_DIR`, `timeout=300`, заякоренный regex ошибок.
+   - `optimize_backgrounds.py`: контекстный менеджер `Image.open` и атомарная замена через `os.replace`.
+
+---
+
+### 2.3. Оптимизации производительности
+
+- **`core/user_data.py`**: добавлено кэширование `@cached(ttl=3600)` для `get_users_for_lesson_reminders_with_type` (ранее опрашивал PostgreSQL каждую минуту!), фильтрация `is_blocked=False` и `group IS NOT NULL` в `get_students_with_groups_and_language`, ранняя проверка `limit <= 0` в `get_history`, безопасное декодирование `bytes`/`str` из Redis.
+- **`core/feedback_manager.py`**: `get_feedback_stats()` объединён из 3 отдельных SQL-запросов в 1 консистентный запрос с `COUNT(*) FILTER (...)` (устраняет также гонку отрицательного `answered`).
+- **`bot/dialogs/admin_menu.py`**:
+  - В массовых и сегментированных рассылках пропущен N+1 запрос `get_full_user_info(uid)` для каждого пользователя, если текст/подпись не содержат плейсхолдеров `{user_id}`, `{username}`, `{group}`, `{last_active}` (ускорение рассылок на порядок).
+  - Снэпшот + `pop()` данных рассылки перед запуском фоновой задачи (защита от двойного клика и мутации `dialog_data`), учёт фоновых `asyncio.Task` в `_background_tasks`.
+  - Вынос CPU-ёмкой генерации графиков `generate_dynamics_chart` в `asyncio.to_thread`.
+- **`core/image_cache_manager.py`**: однопроходный `get_cache_stats()` и `get_cache_info()` с одним `stat()`.
+- **`core/parser.py`**: компактная JSON-сериализация `separators=(",", ":")` и вынос I/O fallback-файла в `asyncio.to_thread`.
+- **`bot/middlewares/activity_logging_middleware.py`**: исправлена очистка `active_sessions` по временному интервалу (раз в 60 с вместо `len % 100 == 0`).
+
+---
+
+## 3. Архитектурный бэклог (на будущее)
+
+1. **PostgreSQL timezone-aware столбцы (`core/db/models.py`, `core/time_utils.py`)**: миграция `TIMESTAMP` → `TIMESTAMP(timezone=True)` (UTC) и переход с `pytz` на стандартный `zoneinfo.ZoneInfo("Europe/Moscow")`.
+2. **Снижение нагрузки на БД на каждый апдейт (`bot/middlewares/user_data_middleware.py`, `core/user_data.py`)**: троттлинг обновлений `last_active_date` через Redis `SET NX EX 300`, `INSERT ... ON CONFLICT DO UPDATE` и консолидация `gather_stats()` в 1 SQL-запрос.
+3. **Атомарный Redis Rate Limiter (`bot/middlewares/rate_limit_middleware.py`)**: перенос sliding-window в Lua-скрипт на Redis `ZSET`.
+4. **Изоляция Chromium (`core/image_generator.py`)**: замена `--disable-web-security` + `file://` на `page.route()` с виртуальным origin для локальных шрифтов/фонов.
+5. **Безопасность shell-скриптов деплоя (`scripts/deploy.sh`, `scripts/publish_image.sh`)**: безопасный парсинг `.env` без `source` и `docker logout` в `trap EXIT`.

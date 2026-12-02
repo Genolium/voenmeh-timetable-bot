@@ -246,17 +246,22 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
         render_as_teacher = False
     else:
         # Нормализуем имя преподавателя: если в индексе нет точного ключа,
-        # подбираем ближайшее и сразу сохраняем канонический вариант в БД.
+        # подбираем ближайшее; сохраняем канонический вариант в БД только если
+        # преподаватель смотрит свой собственный профиль (не чужой и не студент).
         teachers_index = getattr(manager, "_teachers_index", None)
         if not isinstance(teachers_index, dict) or group not in teachers_index:
             canonical = manager.resolve_canonical_teacher(group)
             if canonical:
-                try:
-                    await user_data_manager.set_user_group(user_id=user_id, group=canonical)
-                    ctx.dialog_data[DialogDataKeys.GROUP] = canonical
-                    group = canonical
-                except Exception:
-                    pass
+                should_persist = user_type == "teacher" and (
+                    not isinstance(saved_group, str) or saved_group.upper() == str(group).upper()
+                )
+                if should_persist:
+                    try:
+                        await user_data_manager.set_user_group(user_id=user_id, group=canonical)
+                    except Exception:
+                        pass
+                ctx.dialog_data[DialogDataKeys.GROUP] = canonical
+                group = canonical
         day_info = await manager.get_teacher_schedule(group, target_date=current_date) or {}
         render_as_teacher = True
 
@@ -290,7 +295,8 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
     week_number = day_info.get("week_number", 0) if isinstance(day_info, dict) else 0
 
     # I18n - use lang from DB instead of middleware
-    _ = lambda k, **kw: i18n.get(k, lang=lang, **kw)
+    def _(k: str, **kw: Any) -> str:
+        return cast(str, i18n.get(k, lang=lang, **kw))
 
     has_lessons = bool(day_info.get("lessons"))
     is_error = bool(day_info and day_info.get("error"))
@@ -315,7 +321,8 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
         week_key = "week_odd" if week_name and "Неч" in str(week_name) else "week_even"
         week_suffix = f" <i>({_('week_odd') if week_key == 'week_odd' else _('week_even')})</i>" if week_name else ""
         week_info = f"\n{_('fmt_week', number=week_number)}" if week_number else ""
-        subject_line = f"🎓 <b>{group}</b>" if is_group_target else f"🧑‍🏫 <b>{group}</b>"
+        safe_group_html = html.escape(str(group), quote=False)
+        subject_line = f"🎓 <b>{safe_group_html}</b>" if is_group_target else f"🧑‍🏫 <b>{safe_group_html}</b>"
         empty_caption = f"🗓 <b>{date_str} · {day_name}</b>{week_suffix}{week_info}\n{subject_line}"
 
     today = datetime.now(MOSCOW_TZ).date()
@@ -337,6 +344,7 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
         "nav_date_label": nav_date_label,
         "news_url": news_channel_url(),
         "gost_report_url": GOST_REPORT_BOT_MENU_URL,
+        "show_gost_report": user_type == "student" and not render_as_teacher,
         "user_type": user_type,
         "user_type_emoji": "" if user_type == "student" else "🧑‍🏫",
         "user_type_text": "" if user_type == "student" else _("schedule_teacher_label"),
@@ -416,7 +424,10 @@ async def get_week_image_data(dialog_manager: DialogManager, **kwargs: Any) -> d
 
     # CRITICAL: Fetch user language from DB for proper localization
     lang = await user_data_manager.get_user_language(user_id) if user_data_manager and user_id else "ru"
-    _ = lambda k, **kw: i18n.get(k, lang=lang, **kw)
+
+    def _(k: str, **kw: Any) -> str:
+        return cast(str, i18n.get(k, lang=lang, **kw))
+
     ctx = dialog_manager.current_context()
     ctx_data: dict[str, Any] = cast(dict[str, Any], ctx.dialog_data)
     start_data: Any = dialog_manager.start_data
@@ -672,7 +683,7 @@ async def on_send_original_file(callback: CallbackQuery, button: Button | None, 
             if channel_link.startswith("@"):
                 channel_link = f"https://t.me/{channel_link[1:]}"
             elif channel_link.startswith("-"):
-                channel_link = f"tg://resolve?domain={channel_link}"
+                channel_link = news_channel_url()
             elif channel_link and not channel_link.startswith("http"):
                 channel_link = f"https://t.me/{channel_link}"
 
@@ -1180,6 +1191,10 @@ def _when_show_my_group(data: dict, widget: object, manager: object) -> bool:
     return bool(data.get("show_my_group"))
 
 
+def _when_show_gost_report(data: dict, widget: object, manager: object) -> bool:
+    return bool(data.get("show_gost_report"))
+
+
 async def on_news_clicked(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
     """Fallback: send the news channel URL if a URL button is unavailable."""
     await callback.answer()
@@ -1271,6 +1286,7 @@ schedul_dialog_windows = [
                 Format("{gost_report_url}"),
                 id="gost_report_url",
             ),
+            when=_when_show_gost_report,
         ),
         Row(
             Button(

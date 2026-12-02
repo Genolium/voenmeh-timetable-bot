@@ -23,7 +23,8 @@ async def get_feedback_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
     user_lang = await user_data_manager.get_user_language(user_id)
 
     # Реинициализируем функцию перевода с актуальным языком
-    _ = lambda k, **kw: i18n.get(k, lang=user_lang, **kw)
+    def _(k: str, **kw: Any) -> str:
+        return cast(str, i18n.get(k, lang=user_lang, **kw))
 
     return {
         "feedback_enter": _("feedback_enter"),
@@ -45,7 +46,8 @@ async def on_feedback_received(message: Message, message_input: MessageInput, ma
     assert message.from_user is not None
     user_lang = await user_data_manager.get_user_language(message.from_user.id)
 
-    _ = lambda k, **kw: i18n.get(k, lang=user_lang, **kw)
+    def _(k: str, **kw: Any) -> str:
+        return cast(str, i18n.get(k, lang=user_lang, **kw))
 
     if not FEEDBACK_CHAT_ID:
         await message.answer(_("feedback_offline"))

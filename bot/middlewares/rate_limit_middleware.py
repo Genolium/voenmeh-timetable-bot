@@ -10,7 +10,7 @@ import time
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 from aiogram import BaseMiddleware
-from aiogram.types import CallbackQuery, InlineQuery, Message, Update
+from aiogram.types import Update
 from redis.asyncio.client import Redis
 
 from core.metrics import RATE_LIMIT_HITS
@@ -76,9 +76,11 @@ class RateLimitMiddleware(BaseMiddleware):
         return None
 
     async def _is_rate_limited(self, key: str, limit: float) -> bool:
-        """Проверяет, превышен ли лимит."""
+        """Проверяет, превышен ли лимит (корректно поддерживает дробные лимиты, напр. 0.5 req/s = 1 за 2с)."""
         now = time.time()
-        window_start = now - self.window
+        effective_window = max(self.window, 1.0 / limit) if 0 < limit < 1.0 else self.window
+        effective_limit = 1.0 if 0 < limit < 1.0 else limit
+        window_start = now - effective_window
 
         try:
             # Получаем историю запросов
@@ -95,12 +97,12 @@ class RateLimitMiddleware(BaseMiddleware):
                     continue
 
             # Проверяем лимит
-            if len(valid_timestamps) >= limit:
+            if len(valid_timestamps) >= effective_limit:
                 return True
 
             # Добавляем текущий запрос
             await self.redis.rpush(key, str(now))
-            await self.redis.expire(key, int(self.window) + 1)
+            await self.redis.expire(key, int(effective_window) + 1)
 
             # Очищаем старые записи
             if len(history) > 100:
@@ -116,10 +118,10 @@ class RateLimitMiddleware(BaseMiddleware):
         """Уведомляет пользователя о превышении лимита (с троттлингом уведомлений)."""
         try:
             user_id = self._get_user_id(update)
-            now = time.time()
+            now = time.monotonic()
             if user_id is not None:
                 last_sent = self._last_notified.get(user_id, 0.0)
-                if now - last_sent < 5.0 and not update.callback_query:
+                if now - last_sent < 5.0:
                     return
                 if len(self._last_notified) > 5000:
                     self._last_notified.clear()

@@ -1024,7 +1024,7 @@ class TestSegments:
             {"bot": bot, "user_data_manager": udm},
             dialog_data={
                 "segment_message_type": "text",
-                "segment_template": "x",
+                "segment_template": "Hi {username}",
                 "segment_selected_ids": [1, 2],
             },
         )
@@ -1432,7 +1432,7 @@ class TestBroadcast:
         mgr = make_manager(
             {"bot": bot, "user_data_manager": udm},
             dialog_data={
-                "broadcast_payload": {"kind": "text", "text": "Hi"},
+                "broadcast_payload": {"kind": "text", "text": "Hi {username}"},
                 "broadcast_user_ids": [1, 2],
             },
         )

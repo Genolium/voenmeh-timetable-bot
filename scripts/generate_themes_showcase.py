@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import html as html_lib
 import re
 import sys
 from pathlib import Path
@@ -16,7 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from core.i18n import i18n  # noqa: E402
-from core.image_generator import generate_schedule_image  # noqa: E402
+from core.image_generator import generate_schedule_image, shutdown_image_generator  # noqa: E402
 from core.themes import THEMES  # noqa: E402
 
 FEATURED_THEME_ID = "vice"
@@ -142,32 +143,33 @@ async def build_showcase(renders_dir: Path, output_jpg: Path) -> None:
     cards_html = "\n".join(
         f"""
         <div class="tile">
-          <div class="thumb"><img src="{src}" alt="{label}"></div>
-          <div class="caption"><span class="idx">{idx:02d}</span><span class="name">{label}</span></div>
+          <div class="thumb"><img src="{src}" alt="{html_lib.escape(label, quote=True)}"></div>
+          <div class="caption"><span class="idx">{idx:02d}</span><span class="name">{html_lib.escape(label)}</span></div>
         </div>
         """
         for idx, (label, src) in enumerate(tiles, start=1)
     )
 
     featured_html = ""
+    safe_featured_label = html_lib.escape(featured_label, quote=True)
     if "odd" in featured_srcs and "even" in featured_srcs:
         featured_html = f"""
   <section class="featured">
     <div class="featured-head">
       <div class="featured-title-wrap">
         <span class="badge-new">NEW</span>
-        <span class="featured-title">{featured_label}</span>
+        <span class="featured-title">{safe_featured_label}</span>
         <span class="featured-desc">закат Майами и неоновые сумерки в стиле GTA VI</span>
       </div>
       <span class="featured-idx">17</span>
     </div>
     <div class="featured-grid">
       <div class="featured-card">
-        <div class="featured-thumb"><img src="{featured_srcs['odd']}" alt="{featured_label} Sunset"></div>
+        <div class="featured-thumb"><img src="{featured_srcs['odd']}" alt="{safe_featured_label} Sunset"></div>
         <div class="featured-sub">Нечётная неделя · Leonida Sunset</div>
       </div>
       <div class="featured-card">
-        <div class="featured-thumb"><img src="{featured_srcs['even']}" alt="{featured_label} Twilight"></div>
+        <div class="featured-thumb"><img src="{featured_srcs['even']}" alt="{safe_featured_label} Twilight"></div>
         <div class="featured-sub">Чётная неделя · Vice Twilight</div>
       </div>
     </div>
@@ -205,7 +207,12 @@ async def build_showcase(renders_dir: Path, output_jpg: Path) -> None:
     font-weight: 500;
   }}
   .featured {{
-    background: linear-gradient(135deg, rgba(114, 92, 206, 0.20) 0%, rgba(218, 70, 144, 0.16) 52%, rgba(255, 148, 88, 0.16) 100%);
+    background: linear-gradient(
+      135deg,
+      rgba(114, 92, 206, 0.20) 0%,
+      rgba(218, 70, 144, 0.16) 52%,
+      rgba(255, 148, 88, 0.16) 100%
+    );
     border: 1.5px solid rgba(255, 142, 196, 0.36);
     border-radius: 26px;
     padding: 20px 22px 22px;
@@ -356,5 +363,11 @@ async def build_showcase(renders_dir: Path, output_jpg: Path) -> None:
 if __name__ == "__main__":
     import tempfile
 
-    with tempfile.TemporaryDirectory(prefix="voenmeh_showcase_") as tmp_dir:
-        asyncio.run(build_showcase(Path(tmp_dir), ROOT / "bot/media/themes_showcase.jpg"))
+    async def _run() -> None:
+        try:
+            with tempfile.TemporaryDirectory(prefix="voenmeh_showcase_") as tmp_dir:
+                await build_showcase(Path(tmp_dir), ROOT / "bot/media/themes_showcase.jpg")
+        finally:
+            await shutdown_image_generator()
+
+    asyncio.run(_run())

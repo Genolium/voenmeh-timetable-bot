@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import io
+import os
 import sys
 from pathlib import Path
 
@@ -26,15 +27,21 @@ JPEG_QUALITY = 88
 
 
 def best_encoding(path: Path) -> tuple[str, bytes]:
-    image = Image.open(path).convert("RGB")
-    if image.width > MAX_WIDTH:
-        height = int(image.height * MAX_WIDTH / image.width)
-        image = image.resize((MAX_WIDTH, height), Image.Resampling.LANCZOS)
+    with Image.open(path) as raw:
+        image = raw.convert("RGB")
+    try:
+        if image.width > MAX_WIDTH:
+            height = int(image.height * MAX_WIDTH / image.width)
+            resized = image.resize((MAX_WIDTH, height), Image.Resampling.LANCZOS)
+            image.close()
+            image = resized
 
-    png = io.BytesIO()
-    image.save(png, "PNG", optimize=True)
-    jpeg = io.BytesIO()
-    image.save(jpeg, "JPEG", quality=JPEG_QUALITY, optimize=True)
+        png = io.BytesIO()
+        image.save(png, "PNG", optimize=True)
+        jpeg = io.BytesIO()
+        image.save(jpeg, "JPEG", quality=JPEG_QUALITY, optimize=True)
+    finally:
+        image.close()
 
     if len(png.getvalue()) <= len(jpeg.getvalue()):
         return ".png", png.getvalue()
@@ -61,7 +68,9 @@ def main() -> int:
         print(f"  {source.name} -> {target.name} ({source.stat().st_size // 1024}K -> {len(data) // 1024}K)")
         if dry_run:
             continue
-        target.write_bytes(data)
+        tmp_target = target.with_name(f".{target.name}.tmp")
+        tmp_target.write_bytes(data)
+        os.replace(tmp_target, target)
         if target != source:
             source.unlink()
 

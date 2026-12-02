@@ -121,7 +121,7 @@ class TestHandler:
         monkeypatch.setitem(handler_module, "FeedbackManager", MagicMock(return_value=manager))
         replied = SimpleNamespace(
             forward_from=None,
-            text="User ID: <code>777</code>",
+            text="📝 Новый фидбэк!\nID: <code>777</code>",
             caption=None,
             forward_sender_name=None,
             forward_from_chat=None,
