@@ -101,8 +101,7 @@ def compress_image_for_telegram(
                 if os.path.exists(tmp_path):
                     os.replace(tmp_path, output_path)
             except Exception:
-                if os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
+                Path(tmp_path).unlink(missing_ok=True)
                 raise
 
             logging.info(f"Изображение успешно сжато: {file_size} байт")
