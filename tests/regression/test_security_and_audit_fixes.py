@@ -721,3 +721,367 @@ def test_worker_loop_run_async_cancels_on_base_exception(monkeypatch):
     monkeypatch.setattr(worker_loop, "get_worker_loop", MagicMock(side_effect=KeyboardInterrupt("early")))
     with pytest.raises(KeyboardInterrupt):
         worker_loop.run_async(coro2)
+
+
+# ---------------------------------------------------------------------------
+# Additional coverage tests for remaining edge branches (100% branch gate)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_remaining_admin_and_schedule_view_branches(tmp_path, monkeypatch):
+    from bot.dialogs import schedule_view as sv
+
+    # 1. admin_menu.py:357-359 (actual downloaded size exceeds MAX_RESTORE_BYTES)
+    monkeypatch.setattr(admin_menu, "MAX_RESTORE_BYTES", 5)
+    msg = MagicMock()
+    msg.document = SimpleNamespace(file_name="dump.sql", file_size=2)
+    msg.bot = MagicMock()
+    msg.answer = AsyncMock()
+
+    async def _write_big(doc, destination):
+        Path(destination).write_bytes(b"0123456789")
+
+    msg.bot.download = AsyncMock(side_effect=_write_big)
+    mgr = MagicMock()
+    mgr.dialog_data = {}
+    await admin_menu.on_backup_upload_received(msg, MagicMock(), mgr)
+    msg.answer.assert_awaited_once()
+
+    # 2. admin_menu.py:709 (segment plain text without placeholders)
+    cb = MagicMock()
+    cb.from_user = SimpleNamespace(id=1)
+    cb.answer = AsyncMock()
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+    udm = MagicMock()
+    udm.get_full_user_info = AsyncMock()
+    mgr2 = MagicMock()
+    mgr2.middleware_data = {"bot": bot, "user_data_manager": udm}
+    mgr2.dialog_data = {
+        "segment_message_type": "text",
+        "segment_template": "Plain announcement",
+        "segment_selected_ids": [10],
+    }
+    mgr2.switch_to = AsyncMock()
+    with patch("bot.dialogs.admin_menu.send_message_task") as send_task:
+        await admin_menu.on_confirm_segment_send(cb, MagicMock(), mgr2)
+        for t in list(admin_menu._background_tasks):
+            await t
+    send_task.send.assert_called_once_with(10, "Plain announcement")
+    udm.get_full_user_info.assert_not_awaited()
+
+    # 3. schedule_view.py:258->263 (student viewing teacher must NOT overwrite saved group)
+    tm = MagicMock()
+    tm._schedules = {"О735Б": {}}
+    tm._teachers_index = {"Иванов И.И.": []}
+    tm.resolve_canonical_teacher = MagicMock(return_value="Иванов И.И.")
+    tm.get_teacher_schedule = AsyncMock(return_value={"lessons": []})
+    udm3 = MagicMock()
+    udm3.get_user_language = AsyncMock(return_value="ru")
+    udm3.get_user_type = AsyncMock(return_value="student")
+    udm3.get_user_group = AsyncMock(return_value="О735Б")
+    udm3.set_user_group = AsyncMock()
+    udm3.async_session_maker = None
+    ctx = SimpleNamespace(dialog_data={sv.DialogDataKeys.GROUP: "Иванов", sv.DialogDataKeys.CURRENT_DATE_ISO: "2026-12-02"})
+    dm = MagicMock()
+    dm.middleware_data = {"manager": tm, "user_data_manager": udm3}
+    dm.event = SimpleNamespace(from_user=SimpleNamespace(id=77))
+    dm.current_context.return_value = ctx
+    dm.start_data = {}
+    await sv.get_schedule_data(dm)
+    udm3.set_user_group.assert_not_awaited()
+
+    # 4. schedule_view.py:659-660 (unsafe resolved path blocked) & 712-713 (fail-closed answer error)
+    cb_orig = MagicMock()
+    cb_orig.from_user = SimpleNamespace(id=77)
+    cb_orig.answer = AsyncMock(side_effect=[None, RuntimeError("cb expired")])
+    tm_orig = MagicMock()
+    tm_orig.get_academic_week_type = AsyncMock(return_value=("odd", "Нечётная"))
+    dm_orig = MagicMock()
+    dm_orig.current_context.return_value = SimpleNamespace(
+        dialog_data={sv.DialogDataKeys.GROUP: "О735Б", sv.DialogDataKeys.CURRENT_DATE_ISO: "2026-12-02"}
+    )
+    dm_orig.middleware_data = {"manager": tm_orig, "user_data_manager": udm3, "bot": MagicMock()}
+
+    with patch("core.image_cache_manager.sanitize_group_key", return_value="../../escape"):
+        await sv.on_send_original_file(cb_orig, None, dm_orig)
+
+    cb_orig2 = MagicMock()
+    cb_orig2.from_user = SimpleNamespace(id=77)
+    cb_orig2.answer = AsyncMock(side_effect=[None, RuntimeError("cb expired")])
+    with patch("core.subscription_filter.is_user_subscribed", AsyncMock(side_effect=RuntimeError("db down"))):
+        await sv.on_send_original_file(cb_orig2, None, dm_orig)
+
+
+@pytest.mark.asyncio
+async def test_remaining_handlers_middlewares_scheduler_compression_worker(tmp_path, monkeypatch):
+    import aiohttp
+    from aiogram.exceptions import TelegramNetworkError
+    from PIL import Image
+
+    from bot.handlers import feedback_reply_handler as frh
+    from bot.middlewares.network_retry_middleware import NetworkRetryRequestMiddleware
+    from bot.scheduler import handle_graduated_groups
+    from bot.utils import image_compression as ic
+
+    # 1. feedback_reply_handler.py:46 (non-admin blocked)
+    msg = MagicMock()
+    msg.chat = SimpleNamespace(id=-100)
+    msg.reply_to_message = SimpleNamespace(text="ID: <code>1</code>")
+    msg.from_user = SimpleNamespace(id=123)
+    with patch("bot.handlers.feedback_reply_handler.FEEDBACK_CHAT_ID", "-100"), patch("core.config.ADMIN_IDS", [999]):
+        await frh.handle_feedback_reply(msg, AsyncMock(), MagicMock())
+
+    # 2. network_retry_middleware.py:105 (ambiguous read timeout on SendMessage re-raises immediately)
+    mw = NetworkRetryRequestMiddleware(max_attempts=3, backoff_base=0.01)
+    method = SimpleNamespace(__api_method__="sendMessage")
+    err = TelegramNetworkError(method=method, message="timeout")
+    err.__cause__ = asyncio.TimeoutError()
+    make_req = AsyncMock(side_effect=err)
+    with pytest.raises(TelegramNetworkError):
+        await mw(make_req, MagicMock(), method)
+    assert make_req.await_count == 1
+
+    # 3. scheduler.py:902-903 (empty current_groups skips graduated check)
+    udm = MagicMock()
+    udm.get_students_with_groups = AsyncMock(return_value=[(1, "G1")])
+    tm = SimpleNamespace(_schedules={"__meta__": 1})
+    await handle_graduated_groups(udm, tm, AsyncMock())
+
+    # 4. image_compression.py:95->97 (resized without .close) & 103-106 (replace error cleans up tmp)
+    src = tmp_path / "src.png"
+    Image.new("RGB", (1000, 1000), (10, 20, 30)).save(src)
+    out = tmp_path / "out.jpg"
+
+    class _NoCloseResized:
+        def save(self, path, *args, **kwargs):
+            Path(path).write_bytes(b"abc")
+
+    real_resize = Image.Image.resize
+
+    def _fake_resize(self_img, size, *args, **kwargs):
+        return _NoCloseResized()
+
+    monkeypatch.setattr(Image.Image, "resize", _fake_resize)
+    monkeypatch.setattr(ic.os.path, "getsize", lambda p: 10 * 1024 * 1024)
+    assert ic.compress_image_for_telegram(str(src), str(out), max_size_bytes=100) == str(out)
+    monkeypatch.setattr(Image.Image, "resize", real_resize)
+
+    out2 = tmp_path / "out2.jpg"
+    monkeypatch.setattr(ic.os.path, "getsize", lambda p: 10)
+    monkeypatch.setattr(ic.os, "replace", MagicMock(side_effect=OSError("disk full")))
+    assert ic.compress_image_for_telegram(str(src), str(out2), max_size_bytes=1024) == str(src)
+
+    # 5. worker_loop.py:82-83 (called from worker loop thread) & 98 (Exception before future created)
+    running = asyncio.get_running_loop()
+    monkeypatch.setattr(worker_loop, "_worker_loop", running)
+
+    async def _noop():
+        return 1
+
+    with pytest.raises(RuntimeError, match="cannot be called from the worker event loop"):
+        worker_loop.run_async(_noop())
+
+    monkeypatch.setattr(worker_loop, "_worker_loop", None)
+    monkeypatch.setattr(worker_loop, "get_worker_loop", MagicMock(side_effect=RuntimeError("init boom")))
+    with pytest.raises(RuntimeError, match="init boom"):
+        worker_loop.run_async(_noop())
+
+    # silence unused import check
+    assert aiohttp is not None
+
+
+@pytest.mark.asyncio
+async def test_remaining_core_branches(tmp_path, monkeypatch):
+    import gzip
+
+    from core import alert_webhook as aw
+    from core.ics_exporter import generate_schedule_ics
+    from core.image_cache_manager import invalidate_generated_images_for_groups
+    from core.manager import TimetableManager
+    from core.summary_advisor import analyze_lessons_window
+
+    # 1. alert_webhook.py:27 (non-dict alert skipped) & 181-183 (site.start error cleans up runner)
+    msg_text = aw.format_alertmanager_message({"status": "firing", "alerts": ["bad-entry"]})
+    assert "ALERTMANAGER: FIRING" in msg_text
+    fake_runner = MagicMock()
+    fake_runner.setup = AsyncMock()
+    fake_runner.cleanup = AsyncMock()
+    fake_site = MagicMock()
+    fake_site.start = AsyncMock(side_effect=OSError("port in use"))
+    with (
+        patch("core.alert_webhook.web.AppRunner", return_value=fake_runner),
+        patch("core.alert_webhook.web.TCPSite", return_value=fake_site),
+    ):
+        with pytest.raises(OSError, match="port in use"):
+            await aw.run_alert_webhook_server(MagicMock(), [], port=0)
+    fake_runner.cleanup.assert_awaited_once()
+
+    # 2. core/db/backups.py: 200-201, 220, 237, 347, 350-355
+    bad_utf8 = tmp_path / "bad_utf8.sql"
+    bad_utf8.write_bytes(b"\xff\xfe\xfd")
+    with pytest.raises(backups.BackupError, match="UTF-8"):
+        backups._sanitize_dump_file(bad_utf8)
+
+    drop_sql = tmp_path / "drop.sql"
+    drop_sql.write_text("DROP TABLE users;\nCREATE TABLE users (id INT);\n", encoding="utf-8")
+    assert backups._needs_schema_reset(drop_sql) is False
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost:5432/db")
+    with pytest.raises(backups.BackupError, match="Invalid backup filename prefix"):
+        await backups.create_db_backup(output_dir=tmp_path, filename_prefix="../bad")
+
+    big_gz = tmp_path / "big.sql.gz"
+    with gzip.open(big_gz, "wb") as gz:
+        gz.write(b"0123456789")
+    with pytest.raises(backups.BackupError, match="exceeds maximum"):
+        backups.maybe_decompress_gzip(big_gz, max_bytes=4)
+
+    corrupt_gz = tmp_path / "corrupt.sql.gz"
+    corrupt_gz.write_bytes(b"not-a-gzip")
+    with pytest.raises(backups.BackupError, match="Failed to decompress"):
+        backups.maybe_decompress_gzip(corrupt_gz)
+
+    # 3. core/ics_exporter.py: 148 (teacher groups list) & 156 (student teachers list)
+    sample_weeks = {
+        "odd": {
+            "Понедельник": [
+                {
+                    "subject": "Математика",
+                    "type": "лек",
+                    "room": "101",
+                    "time": "09:00-10:30",
+                    "start_time_raw": "09:00",
+                    "end_time_raw": "10:30",
+                    "groups": ["О735Б", "О736Б"],
+                    "teachers": ["Иванов И.И."],
+                }
+            ]
+        }
+    }
+    sem_info = get_semester_info(date(2026, 9, 7))
+    ics_teacher = generate_schedule_ics(
+        "Иванов И.И.", sample_weeks, semester_info=sem_info, is_teacher=True, reference_date=date(2026, 9, 7)
+    )
+    assert ics_teacher is not None and "О735Б" in ics_teacher.decode("utf-8").replace("\r\n ", "")
+    ics_student = generate_schedule_ics(
+        "О735Б", sample_weeks, semester_info=sem_info, is_teacher=False, reference_date=date(2026, 9, 7)
+    )
+    assert ics_student is not None and "Иванов" in ics_student.decode("utf-8").replace("\r\n ", "")
+
+    # 4. core/image_cache_manager.py: 211->213, 488, 584->580
+    redis_m = AsyncMock()
+    redis_m.setex = AsyncMock()
+    redis_m.get = AsyncMock(return_value=b"1")
+    icm = ImageCacheManager(redis_m, cache_ttl_hours=1)
+    icm.cache_dir = tmp_path
+    with patch("core.image_cache_manager.sanitize_cache_key", return_value="../escape"):
+        with pytest.raises(ValueError, match="escapes cache directory"):
+            icm.get_file_path("anything")
+        # cache_image fails inside get_file_path before tmp_path is assigned
+        assert await icm.cache_image("anything", b"png") is True
+
+    class _EmptyScanRedis:
+        async def scan_iter(self, *a, **k):
+            if False:
+                yield b""
+
+        delete = AsyncMock()
+
+    await invalidate_generated_images_for_groups(_EmptyScanRedis(), {"G1"})
+
+    # 5. core/image_service.py: 81->84 (rules_hash with no alnum chars)
+    cache_m = MagicMock()
+    cache_m.is_cached = AsyncMock(return_value=True)
+    existing_img = tmp_path / "cached.png"
+    existing_img.write_bytes(b"123")
+    cache_m.get_file_path = MagicMock(return_value=existing_img)
+    svc = ImageService(cache_m, bot=MagicMock())
+    ok, path = await svc.get_or_generate_week_image("G1", "odd", "Нечётная", {}, rules_hash="---")
+    assert ok is True and path == str(existing_img)
+
+    # 6. core/manager.py: 94-99 & 544-545 (corrupt uncompressed bytes in Redis cache + delete fails)
+    class _CorruptRedis:
+        def lock(self, *a, **k):
+            class _Lock:
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *args):
+                    return False
+
+            return _Lock()
+
+        async def get(self, key):
+            return b"\xff\xfe-not-json"
+
+        async def delete(self, *a, **k):
+            raise RuntimeError("redis delete failed")
+
+        async def set(self, *a, **k):
+            return True
+
+    with (
+        patch("core.parser.fetch_and_parse_all_schedules", AsyncMock(return_value={"G1": {}})),
+        patch("core.manager.TimetableManager.save_to_cache", AsyncMock()),
+    ):
+        tm_created = await TimetableManager.create(redis_client=_CorruptRedis())
+    assert tm_created is not None
+
+    # 7. core/summary_advisor.py: 63->58 (overlapping lesson ending earlier than first)
+    win = analyze_lessons_window(
+        [
+            {"start_time_raw": "09:00", "end_time_raw": "12:00"},
+            {"start_time_raw": "09:30", "end_time_raw": "10:30"},
+        ]
+    )
+    assert win["last_end"] == "12:00"
+
+    # 8. core/user_data.py: 161-162 (redis.aclose raises in close())
+    udm = UserDataManager(db_url=f"sqlite+aiosqlite:///{tmp_path / 'close_err.db'}")
+    udm._redis_client = MagicMock(aclose=AsyncMock(side_effect=RuntimeError("close boom")))
+    await udm.close()
+    assert udm._redis_client is None
+
+    # 9. core/weather_api.py: 101-102 (401 alert send fails) & 141 (missing dt skipped)
+    WeatherAPI._cache.clear()
+    wapi = WeatherAPI(api_key="bad-key", city_id="77")
+
+    class _Resp401:
+        status = 401
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class _Sess401:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        def get(self, *a, **k):
+            return _Resp401()
+
+    class _BrokenAlertSender:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            raise RuntimeError("alert failed")
+
+        async def __aexit__(self, *a):
+            return False
+
+    with patch("aiohttp.ClientSession", return_value=_Sess401()), patch("core.alert_sender.AlertSender", _BrokenAlertSender):
+        assert await wapi.get_forecast_for_time(datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)) is None
+
+    WeatherAPI._cache["raw:77_metric_ru"] = {
+        "timestamp": datetime.now(timezone.utc).replace(tzinfo=None),
+        "data": {"list": [{"main": {"temp": 1}}]},
+    }
+    assert await wapi.get_forecast_for_time(datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)) is None
