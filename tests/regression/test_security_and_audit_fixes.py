@@ -816,22 +816,25 @@ async def test_remaining_admin_and_schedule_view_branches(tmp_path, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_remaining_handlers_middlewares_scheduler_compression_worker(tmp_path, monkeypatch):
+    import runpy
+
     import aiohttp
     from aiogram.exceptions import TelegramNetworkError
     from PIL import Image
 
-    from bot.handlers import feedback_reply_handler as frh
     from bot.middlewares.network_retry_middleware import NetworkRetryRequestMiddleware
     from bot.scheduler import handle_graduated_groups
     from bot.utils import image_compression as ic
 
-    # 1. feedback_reply_handler.py:46 (non-admin blocked)
+    # 1. feedback_reply_handler.py:46 (non-admin blocked, works even when FEEDBACK_CHAT_ID is unset in CI)
+    monkeypatch.setattr("core.config.FEEDBACK_CHAT_ID", "-1001234567890")
+    frh_ns = runpy.run_path(str(Path("bot/handlers/feedback_reply_handler.py")))
     msg = MagicMock()
-    msg.chat = SimpleNamespace(id=-100)
+    msg.chat = SimpleNamespace(id=-1001234567890)
     msg.reply_to_message = SimpleNamespace(text="ID: <code>1</code>")
     msg.from_user = SimpleNamespace(id=123)
-    with patch("bot.handlers.feedback_reply_handler.FEEDBACK_CHAT_ID", "-100"), patch("core.config.ADMIN_IDS", [999]):
-        await frh.handle_feedback_reply(msg, AsyncMock(), MagicMock())
+    with patch("core.config.ADMIN_IDS", [999]):
+        await frh_ns["handle_feedback_reply"](msg, AsyncMock(), MagicMock())
 
     # 2. network_retry_middleware.py:105 (ambiguous read timeout on SendMessage re-raises immediately)
     mw = NetworkRetryRequestMiddleware(max_attempts=3, backoff_base=0.01)
