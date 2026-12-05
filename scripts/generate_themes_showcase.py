@@ -1,4 +1,15 @@
-"""Генерирует превью-витрину всех тем расписания (bot/media/themes_showcase.jpg)."""
+"""Генерирует общую и пораздельные превью-витрины тем расписания.
+
+Создаёт:
+- bot/media/themes_showcase.jpg (общая витрина всех 27 тем для гейта подписки)
+- bot/media/themes_showcase_new.jpg (раздел «Новинки»)
+- bot/media/themes_showcase_art.jpg (раздел «Арт и сезоны»)
+- bot/media/themes_showcase_tech.jpg (раздел «Инженерия и IT»)
+- bot/media/themes_showcase_base.jpg (раздел «База и стиль»)
+- bot/media/themes_showcase_cozy.jpg (раздел «Уют и учёба»)
+
+Внутри каждой витрины: новинки идут первыми, далее существующие темы по убыванию популярности.
+"""
 
 from __future__ import annotations
 
@@ -18,9 +29,35 @@ if str(ROOT) not in sys.path:
 
 from core.i18n import i18n  # noqa: E402
 from core.image_generator import generate_schedule_image, shutdown_image_generator  # noqa: E402
-from core.themes import THEMES  # noqa: E402
+from core.themes import THEME_CATEGORIES, THEMES, ThemeMeta, get_themes_by_category, get_themes_sorted  # noqa: E402
 
-FEATURED_THEME_ID = "vice"
+FEATURED_META: dict[str, tuple[str, str, str]] = {
+    "winter": (
+        "рождественские огни, снег и морозное утро на Неве",
+        "Нечётная неделя · Рождественский вечер",
+        "Чётная неделя · Морозное утро",
+    ),
+    "dune": (
+        "закат и звёздная ночь Арракиса с неоново-синим акцентом",
+        "Нечётная неделя · Закат Арракиса",
+        "Чётная неделя · Ночь Арракиса",
+    ),
+    "ghost": (
+        "строгий швейцарский постер в стиле Ghost Engine 404",
+        "Нечётная неделя · Editorial Paper",
+        "Чётная неделя · Editorial Noir",
+    ),
+}
+
+# Спецификации раскладок: (featured_ids, columns, canvas_width)
+CATEGORY_LAYOUTS: dict[str, tuple[tuple[str, ...], int, int]] = {
+    "all": (("winter", "dune"), 5, 2400),
+    "new": (("winter", "dune"), 4, 2160),
+    "art": ((), 3, 2048),
+    "tech": ((), 4, 2160),
+    "base": (("ghost",), 3, 2048),
+    "cozy": ((), 3, 2048),
+}
 
 SAMPLE_SCHEDULE = {
     "Понедельник": [
@@ -30,7 +67,7 @@ SAMPLE_SCHEDULE = {
             "start_time_raw": "09:00",
             "end_time_raw": "10:30",
             "room": "322",
-            "teacher": "Иванов И.И.",
+            "teachers": "Иванов И.И.",
         },
         {
             "subject": "СИСТЕМНОЕ ПРОГРАММНОЕ ОБЕСПЕЧЕНИЕ",
@@ -38,7 +75,7 @@ SAMPLE_SCHEDULE = {
             "start_time_raw": "10:50",
             "end_time_raw": "12:20",
             "room": "325*",
-            "teacher": "Сидорова А.В.",
+            "teachers": "Сидорова А.В.",
         },
         {
             "subject": "ОСНОВЫ СИСТЕМНОГО АНАЛИЗА (пр)",
@@ -46,7 +83,7 @@ SAMPLE_SCHEDULE = {
             "start_time_raw": "12:40",
             "end_time_raw": "14:10",
             "room": "259",
-            "teacher": "Кузнецов Д.С.",
+            "teachers": "Кузнецов Д.С.",
         },
         {
             "subject": "ТЕОРЕТИЧЕСКАЯ ЭЛЕКТРОТЕХНИКА",
@@ -54,7 +91,7 @@ SAMPLE_SCHEDULE = {
             "start_time_raw": "14:55",
             "end_time_raw": "16:25",
             "room": "429",
-            "teacher": "",
+            "teachers": "",
         },
     ],
     "Вторник": [
@@ -64,7 +101,7 @@ SAMPLE_SCHEDULE = {
             "start_time_raw": "09:00",
             "end_time_raw": "10:30",
             "room": "101",
-            "teacher": "Смирнов В.Г.",
+            "teachers": "Смирнов В.Г.",
         },
     ],
     "Среда": [
@@ -74,7 +111,7 @@ SAMPLE_SCHEDULE = {
             "start_time_raw": "10:50",
             "end_time_raw": "12:20",
             "room": "201",
-            "teacher": "Орлова Е.Н.",
+            "teachers": "Орлова Е.Н.",
         },
     ],
     "Четверг": [],
@@ -85,7 +122,7 @@ SAMPLE_SCHEDULE = {
             "start_time_raw": "12:40",
             "end_time_raw": "14:10",
             "room": "301",
-            "teacher": "Волков А.А.",
+            "teachers": "Волков А.А.",
         },
     ],
     "Суббота": [],
@@ -96,12 +133,201 @@ def _strip_leading_emoji(title: str) -> str:
     return re.sub(r"^[^\wА-Яа-яЁё]+", "", title).strip()
 
 
-async def build_showcase(renders_dir: Path, output_jpg: Path) -> None:
-    renders_dir.mkdir(parents=True, exist_ok=True)
-    tiles: list[tuple[str, str]] = []
-    featured_srcs: dict[str, str] = {}
-    featured_label = "Vice VI"
+def _build_showcase_html(
+    *,
+    title: str,
+    subtitle: str,
+    themes: tuple[ThemeMeta, ...],
+    odd_uris: dict[str, str],
+    even_uris: dict[str, str],
+    labels: dict[str, str],
+    featured_ids: tuple[str, ...],
+    columns: int,
+    width: int,
+) -> str:
+    featured_set = set(featured_ids)
+    featured_blocks = []
+    for feat_id in featured_ids:
+        if feat_id not in odd_uris or feat_id not in even_uris:
+            continue
+        desc, odd_sub, even_sub = FEATURED_META[feat_id]
+        safe_label = html_lib.escape(labels[feat_id], quote=True)
+        featured_blocks.append(
+            f"""
+  <section class="featured featured-{feat_id}">
+    <div class="featured-head">
+      <div class="featured-title-wrap">
+        <span class="badge-new">NEW</span>
+        <span class="featured-title">{safe_label}</span>
+        <span class="featured-desc">{html_lib.escape(desc)}</span>
+      </div>
+    </div>
+    <div class="featured-grid">
+      <div class="featured-card">
+        <div class="featured-thumb"><img src="{odd_uris[feat_id]}" alt="{safe_label} Odd"></div>
+        <div class="featured-sub">{html_lib.escape(odd_sub)}</div>
+      </div>
+      <div class="featured-card">
+        <div class="featured-thumb"><img src="{even_uris[feat_id]}" alt="{safe_label} Even"></div>
+        <div class="featured-sub">{html_lib.escape(even_sub)}</div>
+      </div>
+    </div>
+  </section>"""
+        )
 
+    grid_themes = [t for t in themes if t.id not in featured_set]
+    cards_html = "\n".join(
+        f"""
+        <div class="tile{' tile-new' if meta.is_new else ''}">
+          <div class="thumb"><img src="{odd_uris[meta.id]}" alt="{html_lib.escape(labels[meta.id], quote=True)}"></div>
+          <div class="caption">
+            <span class="idx">{idx:02d}</span>
+            <span class="name">{html_lib.escape(labels[meta.id])}</span>
+            {'<span class="pill-new">NEW</span>' if meta.is_new else ''}
+          </div>
+        </div>"""
+        for idx, meta in enumerate(grid_themes, start=1)
+    )
+
+    name_size = 24 if columns <= 3 else (21 if columns == 4 else 19)
+    return f"""<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{
+    width: {width}px;
+    background: radial-gradient(circle at 18% 0%, #1c2440 0%, #0f1320 48%, #080a10 100%);
+    color: #f4f6fb;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Inter', sans-serif;
+    padding: 44px 52px 52px;
+  }}
+  header {{
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 28px;
+  }}
+  h1 {{ font-size: 48px; font-weight: 700; letter-spacing: -0.02em; color: #ffffff; }}
+  .sub {{ font-size: 22px; color: #9aa8c4; font-weight: 500; }}
+  .featured {{
+    background: linear-gradient(135deg, rgba(24, 58, 102, 0.34) 0%, rgba(16, 36, 66, 0.24) 55%, rgba(245, 180, 48, 0.14) 100%);
+    border: 1.5px solid rgba(186, 220, 255, 0.30);
+    border-radius: 26px;
+    padding: 20px 22px 22px;
+    margin-bottom: 24px;
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.45);
+  }}
+  .featured-dune {{
+    background: linear-gradient(135deg, rgba(120, 66, 28, 0.30) 0%, rgba(28, 18, 12, 0.32) 55%, rgba(14, 165, 233, 0.18) 100%);
+    border-color: rgba(246, 202, 141, 0.30);
+  }}
+  .featured-ghost {{
+    background: linear-gradient(
+      135deg,
+      rgba(225, 29, 46, 0.20) 0%,
+      rgba(20, 20, 24, 0.46) 55%,
+      rgba(245, 242, 235, 0.10) 100%
+    );
+    border-color: rgba(255, 59, 71, 0.36);
+  }}
+  .featured-head {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+    padding: 0 4px;
+  }}
+  .featured-title-wrap {{ display: flex; align-items: center; gap: 14px; }}
+  .badge-new {{
+    background: linear-gradient(135deg, #0284c7 0%, #38bdf8 55%, #f59e0b 100%);
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    padding: 5px 13px;
+    border-radius: 999px;
+  }}
+  .featured-title {{ font-size: 29px; font-weight: 700; color: #ffffff; letter-spacing: -0.01em; }}
+  .featured-desc {{ font-size: 20px; color: #cbd5e1; }}
+  .featured-grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; }}
+  .featured-card {{
+    background: rgba(10, 14, 24, 0.48);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 18px;
+    padding: 10px 10px 12px;
+  }}
+  .featured-thumb {{ border-radius: 12px; overflow: hidden; aspect-ratio: 4 / 3; background: #141824; }}
+  .featured-thumb img {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
+  .featured-sub {{ margin-top: 10px; padding: 0 6px; font-size: 18px; font-weight: 600; color: #e2e8f0; }}
+  .grid {{
+    display: grid;
+    grid-template-columns: repeat({columns}, 1fr);
+    gap: 24px;
+    margin-top: 4px;
+  }}
+  .tile {{
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 18px;
+    padding: 12px 12px 14px;
+    box-shadow: 0 16px 30px rgba(0, 0, 0, 0.40);
+  }}
+  .tile-new {{
+    border-color: rgba(56, 189, 248, 0.32);
+    background: rgba(56, 189, 248, 0.055);
+  }}
+  .thumb {{ border-radius: 11px; overflow: hidden; aspect-ratio: 4 / 3; background: #141824; }}
+  .thumb img {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
+  .caption {{ display: flex; align-items: center; gap: 9px; margin-top: 11px; padding: 0 4px; }}
+  .idx {{ font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace; font-size: 16px; font-weight: 600; color: #7c8aa8; }}
+  .name {{
+    font-size: {name_size}px;
+    font-weight: 600;
+    color: #f1f5f9;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }}
+  .pill-new {{
+    margin-left: auto;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    color: #0b192c;
+    background: #38bdf8;
+    padding: 3px 8px;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }}
+</style>
+</head>
+<body>
+  <header>
+    <h1>{html_lib.escape(title)}</h1>
+    <div class="sub">{html_lib.escape(subtitle)}</div>
+  </header>
+  {"".join(featured_blocks)}
+  <main class="grid">
+    {cards_html}
+  </main>
+</body>
+</html>"""
+
+
+async def build_all_showcases(renders_dir: Path, media_dir: Path) -> None:
+    renders_dir.mkdir(parents=True, exist_ok=True)
+    media_dir.mkdir(parents=True, exist_ok=True)
+
+    odd_uris: dict[str, str] = {}
+    even_uris: dict[str, str] = {}
+    labels: dict[str, str] = {}
+
+    needed_even = set(FEATURED_META.keys())
+
+    # 1. Рендерим каждую тему 1 раз (плюс чётную неделю для spotlight-тем)
     for meta in THEMES:
         out_png = renders_dir / f"{meta.id}_odd.png"
         ok = await generate_schedule_image(
@@ -115,14 +341,10 @@ async def build_showcase(renders_dir: Path, output_jpg: Path) -> None:
         )
         if not ok:
             raise RuntimeError(f"Failed to render theme {meta.id}")
-        raw_title = i18n.get(meta.name_key, lang="ru")
-        label = _strip_leading_emoji(raw_title)
-        b64 = base64.b64encode(out_png.read_bytes()).decode("ascii")
-        data_uri = f"data:image/png;base64,{b64}"
+        labels[meta.id] = _strip_leading_emoji(i18n.get(meta.name_key, lang="ru"))
+        odd_uris[meta.id] = f"data:image/png;base64,{base64.b64encode(out_png.read_bytes()).decode('ascii')}"
 
-        if meta.id == FEATURED_THEME_ID:
-            featured_label = label
-            featured_srcs["odd"] = data_uri
+        if meta.id in needed_even:
             even_png = renders_dir / f"{meta.id}_even.png"
             ok_even = await generate_schedule_image(
                 schedule_data=SAMPLE_SCHEDULE,
@@ -135,229 +357,67 @@ async def build_showcase(renders_dir: Path, output_jpg: Path) -> None:
             )
             if not ok_even:
                 raise RuntimeError(f"Failed to render even theme {meta.id}")
-            b64_even = base64.b64encode(even_png.read_bytes()).decode("ascii")
-            featured_srcs["even"] = f"data:image/png;base64,{b64_even}"
-        else:
-            tiles.append((label, data_uri))
+            even_uris[meta.id] = f"data:image/png;base64,{base64.b64encode(even_png.read_bytes()).decode('ascii')}"
 
-    cards_html = "\n".join(
-        f"""
-        <div class="tile">
-          <div class="thumb"><img src="{src}" alt="{html_lib.escape(label, quote=True)}"></div>
-          <div class="caption"><span class="idx">{idx:02d}</span><span class="name">{html_lib.escape(label)}</span></div>
-        </div>
-        """
-        for idx, (label, src) in enumerate(tiles, start=1)
-    )
+    # 2. Собираем общую витрину + 5 пораздельных витрин
+    jobs: list[tuple[str, str, str, tuple[ThemeMeta, ...], Path]] = [
+        (
+            "all",
+            "Темы расписания",
+            f"{len(THEMES)} стилей · сначала новинки, затем по популярности",
+            get_themes_sorted(),
+            media_dir / "themes_showcase.jpg",
+        )
+    ]
+    for cat in THEME_CATEGORIES:
+        cat_themes = get_themes_by_category(cat.id)
+        cat_label = _strip_leading_emoji(i18n.get(cat.name_key, lang="ru"))
+        subtitle = f"{len(cat_themes)} стилей · новинки и популярные · чётная и нечётная недели"
+        jobs.append(
+            (
+                cat.id,
+                f"Темы: {cat_label}",
+                subtitle,
+                cat_themes,
+                media_dir / f"themes_showcase_{cat.id}.jpg",
+            )
+        )
 
-    featured_html = ""
-    safe_featured_label = html_lib.escape(featured_label, quote=True)
-    if "odd" in featured_srcs and "even" in featured_srcs:
-        featured_html = f"""
-  <section class="featured">
-    <div class="featured-head">
-      <div class="featured-title-wrap">
-        <span class="badge-new">NEW</span>
-        <span class="featured-title">{safe_featured_label}</span>
-        <span class="featured-desc">закат Майами и неоновые сумерки в стиле GTA VI</span>
-      </div>
-      <span class="featured-idx">17</span>
-    </div>
-    <div class="featured-grid">
-      <div class="featured-card">
-        <div class="featured-thumb"><img src="{featured_srcs['odd']}" alt="{safe_featured_label} Sunset"></div>
-        <div class="featured-sub">Нечётная неделя · Leonida Sunset</div>
-      </div>
-      <div class="featured-card">
-        <div class="featured-thumb"><img src="{featured_srcs['even']}" alt="{safe_featured_label} Twilight"></div>
-        <div class="featured-sub">Чётная неделя · Vice Twilight</div>
-      </div>
-    </div>
-  </section>"""
-
-    total_count = len(THEMES)
-    html = f"""<!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<style>
-  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-  body {{
-    width: 2048px;
-    background: radial-gradient(circle at 18% 0%, #24193d 0%, #10121e 48%, #090b10 100%);
-    color: #f4f6fb;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Inter', sans-serif;
-    padding: 46px 52px 52px;
-  }}
-  header {{
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    margin-bottom: 30px;
-  }}
-  h1 {{
-    font-size: 46px;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    color: #ffffff;
-  }}
-  .sub {{
-    font-size: 22px;
-    color: #9aa4bc;
-    font-weight: 500;
-  }}
-  .featured {{
-    background: linear-gradient(
-      135deg,
-      rgba(114, 92, 206, 0.20) 0%,
-      rgba(218, 70, 144, 0.16) 52%,
-      rgba(255, 148, 88, 0.16) 100%
-    );
-    border: 1.5px solid rgba(255, 142, 196, 0.36);
-    border-radius: 26px;
-    padding: 20px 22px 22px;
-    margin-bottom: 30px;
-    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.45);
-  }}
-  .featured-head {{
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 16px;
-    padding: 0 4px;
-  }}
-  .featured-title-wrap {{
-    display: flex;
-    align-items: center;
-    gap: 14px;
-  }}
-  .badge-new {{
-    background: linear-gradient(135deg, #6552c9 0%, #d9458e 54%, #ff8e54 100%);
-    color: #ffffff;
-    font-size: 15px;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    padding: 5px 12px;
-    border-radius: 999px;
-  }}
-  .featured-title {{
-    font-size: 28px;
-    font-weight: 700;
-    color: #ffffff;
-    letter-spacing: -0.01em;
-  }}
-  .featured-desc {{
-    font-size: 20px;
-    color: #d6c5e8;
-    font-weight: 400;
-  }}
-  .featured-idx {{
-    font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-    font-size: 18px;
-    font-weight: 700;
-    color: #ff9ec9;
-  }}
-  .featured-grid {{
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 22px;
-  }}
-  .featured-card {{
-    background: rgba(14, 10, 26, 0.48);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 18px;
-    padding: 10px 10px 12px;
-  }}
-  .featured-thumb {{
-    border-radius: 12px;
-    overflow: hidden;
-    aspect-ratio: 11 / 8;
-    background: #141824;
-  }}
-  .featured-thumb img {{
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }}
-  .featured-sub {{
-    margin-top: 10px;
-    padding: 0 6px;
-    font-size: 18px;
-    font-weight: 600;
-    color: #f3e4f9;
-  }}
-  .grid {{
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 26px;
-  }}
-  .tile {{
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-radius: 20px;
-    padding: 12px 12px 14px;
-    box-shadow: 0 18px 34px rgba(0, 0, 0, 0.42);
-  }}
-  .thumb {{
-    border-radius: 12px;
-    overflow: hidden;
-    aspect-ratio: 5 / 4;
-    background: #141824;
-  }}
-  .thumb img {{
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }}
-  .caption {{
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-top: 12px;
-    padding: 0 6px;
-  }}
-  .idx {{
-    font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-    font-size: 16px;
-    font-weight: 600;
-    color: #7c8aa8;
-  }}
-  .name {{
-    font-size: 21px;
-    font-weight: 600;
-    color: #f1f5f9;
-    letter-spacing: -0.01em;
-  }}
-</style>
-</head>
-<body>
-  <header>
-    <h1>Темы расписания</h1>
-    <div class="sub">{total_count} стилей · чётная и нечётная недели</div>
-  </header>
-  {featured_html}
-  <main class="grid">
-    {cards_html}
-  </main>
-</body>
-</html>"""
-
-    tmp_png = renders_dir / "themes_showcase_raw.png"
     async with async_playwright() as p:
         browser = await p.chromium.launch()
         try:
-            page = await browser.new_page(viewport={"width": 2048, "height": 2480})
-            await page.set_content(html, wait_until="load")
-            await page.screenshot(path=str(tmp_png), full_page=True)
+            for layout_key, title, subtitle, themes_tuple, output_jpg in jobs:
+                featured_ids, columns, width = CATEGORY_LAYOUTS[layout_key]
+                html = _build_showcase_html(
+                    title=title,
+                    subtitle=subtitle,
+                    themes=themes_tuple,
+                    odd_uris=odd_uris,
+                    even_uris=even_uris,
+                    labels=labels,
+                    featured_ids=featured_ids,
+                    columns=columns,
+                    width=width,
+                )
+                page = await browser.new_page(viewport={"width": width, "height": 200})
+                try:
+                    await page.set_content(html, wait_until="load")
+                    content_h = await page.evaluate("() => Math.ceil(document.body.getBoundingClientRect().height)")
+                    await page.set_viewport_size({"width": width, "height": max(200, int(content_h))})
+                    tmp_png = renders_dir / f"showcase_{layout_key}_raw.png"
+                    await page.screenshot(path=str(tmp_png), full_page=False)
+                finally:
+                    await page.close()
+                with Image.open(tmp_png) as img:
+                    img.convert("RGB").save(output_jpg, "JPEG", quality=86, optimize=True, progressive=True)
+                print(f"Saved {output_jpg.name} ({output_jpg.stat().st_size // 1024} KB)")
         finally:
             await browser.close()
 
-    output_jpg.parent.mkdir(parents=True, exist_ok=True)
-    with Image.open(tmp_png) as img:
-        img.convert("RGB").save(output_jpg, "JPEG", quality=86, optimize=True, progressive=True)
-    print(f"Saved showcase to {output_jpg} ({output_jpg.stat().st_size // 1024} KB)")
+
+async def build_showcase(renders_dir: Path, output_jpg: Path) -> None:
+    """Обратная совместимость: генерирует все витрины в директорию output_jpg.parent."""
+    await build_all_showcases(renders_dir, output_jpg.parent)
 
 
 if __name__ == "__main__":
@@ -366,7 +426,7 @@ if __name__ == "__main__":
     async def _run() -> None:
         try:
             with tempfile.TemporaryDirectory(prefix="voenmeh_showcase_") as tmp_dir:
-                await build_showcase(Path(tmp_dir), ROOT / "bot/media/themes_showcase.jpg")
+                await build_all_showcases(Path(tmp_dir), ROOT / "bot/media")
         finally:
             await shutdown_image_generator()
 

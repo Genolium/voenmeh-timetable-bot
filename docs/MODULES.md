@@ -77,7 +77,7 @@
 | [`core/image_service.py`](../core/image_service.py) | Оркестрация выдачи/генерации картинок расписания (кэш, Redis-блокировка, локальный или Dramatiq-рендер, сжатие, отправка/редактирование в Telegram). | `ImageService` |
 | [`core/image_cache_manager.py`](../core/image_cache_manager.py) | Файловый и Redis-кэш PNG-изображений, нормализация ключей с защитой от path traversal, контроль дисковой квоты и инвалидация. | `ImageCacheManager`, `sanitize_group_key`, `sanitize_cache_key`, `invalidate_generated_images_for_groups`, `invalidate_all_generated_images` |
 | [`core/render_config.py`](../core/render_config.py) | Фиксированные параметры вьюпорта рендеринга (`3000×2250`). | `VIEWPORT_WIDTH`, `VIEWPORT_HEIGHT` |
-| [`core/themes.py`](../core/themes.py) | Единый реестр всех 17 визуальных тем расписания и allowlist-валидация. | `ThemeMeta`, `THEMES`, `THEME_BY_ID`, `is_valid_theme`, `get_theme_meta` |
+| [`core/themes.py`](../core/themes.py) | Единый реестр всех 27 визуальных тем расписания, категорий и allowlist-валидация. | `ThemeMeta`, `THEMES`, `THEME_CATEGORIES`, `is_valid_theme`, `get_theme_meta`, `get_themes_by_category` |
 | [`templates/schedule_template.html`](../templates/schedule_template.html) | Jinja2 HTML/CSS/JS-шаблон карточки расписания на неделю (17 тем, CSP, автоподгонка шрифтов). | `window.__fitScheduleTexts` |
 
 ---
