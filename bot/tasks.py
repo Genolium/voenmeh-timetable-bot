@@ -541,6 +541,88 @@ async def _send_media(
         raise
 
 
+def build_input_media_group(items: list[dict[str, str]], caption: str = "") -> list[Any]:
+    """Собирает список InputMedia* для send_media_group (HTML-подпись крепится к первому элементу)."""
+    from aiogram.types import InputMediaAudio, InputMediaDocument, InputMediaPhoto, InputMediaVideo
+
+    media_cls_map: dict[str, Any] = {
+        "photo": InputMediaPhoto,
+        "video": InputMediaVideo,
+        "document": InputMediaDocument,
+        "audio": InputMediaAudio,
+    }
+    media: list[Any] = []
+    for idx, item in enumerate(items[:10]):
+        kind = item.get("kind", "")
+        file_id = item.get("file_id", "")
+        cls = media_cls_map.get(kind)
+        if not cls or not file_id:
+            raise ValueError(f"Unsupported media_group item: {kind}")
+        kwargs: Dict[str, Any] = {"media": file_id}
+        if idx == 0 and caption:
+            kwargs["caption"] = caption
+            kwargs["parse_mode"] = "HTML"
+        media.append(cls(**kwargs))
+    if not media:
+        raise ValueError("media_group items must not be empty")
+    return media
+
+
+async def _send_media_group(
+    user_id: int,
+    items: list[dict[str, str]],
+    caption: str = "",
+    followup_text: str = "",
+    reply_markup_json: str | None = None,
+) -> None:
+    """Отправка альбома (media_group) с HTML-подписью и опциональным текстом/кнопкой следом."""
+    media = build_input_media_group(items, caption=caption)
+    try:
+        bot = await get_worker_bot()
+        markup = None
+        if reply_markup_json:
+            from aiogram.types import InlineKeyboardMarkup
+
+            markup = InlineKeyboardMarkup.model_validate_json(reply_markup_json)
+
+        async with rate_limiter:
+            await bot.send_media_group(user_id, media=media)
+            if followup_text:
+                await bot.send_message(
+                    user_id,
+                    followup_text,
+                    parse_mode="HTML",
+                    disable_web_page_preview=True,
+                    reply_markup=markup,
+                )
+        log.info(f"[SEND_OK] Альбом ({len(media)} медиа) отправлен пользователю {user_id}")
+        return
+    except TelegramForbiddenError:
+        log.info(f"User {user_id} blocked the bot. Marking as blocked.")
+        await _mark_user_as_blocked(user_id)
+        return
+    except TelegramBadRequest as e:
+        if "bot was blocked by the user" in str(e).lower() or "chat not found" in str(e).lower():
+            log.info(f"[SEND_BLOCKED] User {user_id} blocked or deleted chat. Marking as blocked.")
+            await _mark_user_as_blocked(user_id)
+            return
+        log.error(f"BadRequest sending media group to {user_id}: {e}")
+        raise
+    except RetryAfter as e:
+        log.warning(f"Telegram Rate Limit (RetryAfter {e.retry_after}s) for {user_id}")
+        raise RateLimitExceeded("telegram retry after")
+    except Exception as e:
+        error_msg = str(e).lower()
+        if "connect call failed" in error_msg or "cannot connect" in error_msg:
+            log.warning(f"Connection failed for {user_id}, returning to Dramatiq queue: {e}")
+            raise
+        if isinstance(e, (asyncio.TimeoutError, TimeoutError)) or "timeout" in error_msg:
+            log.error(f"Read Timeout for {user_id}. Message likely delivered. Skipping retry to avoid duplicates.")
+            return
+        log.error(f"[SEND_FAIL] Unknown error sending media group to {user_id}: {e}")
+        raise
+
+
 @dramatiq.actor(
     queue_name="high_priority", max_retries=5, min_backoff=1000, time_limit=900000
 )  # 15 мин (достаточно для сетевых задержек)
@@ -568,6 +650,25 @@ def send_media_task(
             kind,
             file_id,
             caption,
+            followup_text=followup_text,
+            reply_markup_json=reply_markup_json,
+        )
+    )
+
+
+@dramatiq.actor(queue_name="high_priority", max_retries=5, min_backoff=1000, time_limit=300000)
+def send_media_group_task(
+    user_id: int,
+    items: list[dict[str, str]],
+    caption: str = "",
+    followup_text: str = "",
+    reply_markup_json: str | None = None,
+) -> None:
+    run_async(
+        _send_media_group(
+            user_id,
+            items,
+            caption=caption,
             followup_text=followup_text,
             reply_markup_json=reply_markup_json,
         )

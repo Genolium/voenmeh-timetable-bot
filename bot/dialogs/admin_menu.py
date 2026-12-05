@@ -27,7 +27,13 @@ from aiogram_dialog.widgets.text import Const, Format, Jinja
 
 from bot.dialogs.schedule_view import cleanup_old_cache, get_cache_info
 from bot.scheduler import evening_broadcast, morning_summary_broadcast
-from bot.tasks import copy_message_task, send_media_task, send_message_task
+from bot.tasks import (
+    build_input_media_group,
+    copy_message_task,
+    send_media_group_task,
+    send_media_task,
+    send_message_task,
+)
 from bot.text_formatters import generate_reminder_text
 from core.config import ADMIN_IDS, MOSCOW_TZ
 from core.db.backups import BackupError, create_db_backup, maybe_decompress_gzip, restore_db_backup
@@ -898,8 +904,12 @@ _BROADCAST_KIND_LABELS = {
     "voice": "голосовое",
     "video_note": "кружок",
     "sticker": "стикер",
+    "media_group": "альбом с HTML-подписью",
     "copy": "медиа как есть (HTML не разбирается)",
 }
+
+_MEDIA_GROUP_BUFFERS: dict[str, list[Message]] = {}
+_MEDIA_GROUP_COLLECT_DELAY: float = 0.6
 
 _BROADCAST_PREVIEW_METHODS = {
     "photo": "answer_photo",
@@ -1013,6 +1023,55 @@ def extract_broadcast_payload(message: Message) -> dict[str, Any]:
     }
 
 
+def _extract_media_group_item(message: Message) -> dict[str, str] | None:
+    content_type = message.content_type
+    if content_type == ContentType.PHOTO and message.photo:
+        return {"kind": "photo", "file_id": message.photo[-1].file_id}
+    if content_type == ContentType.VIDEO and message.video:
+        return {"kind": "video", "file_id": message.video.file_id}
+    if content_type == ContentType.DOCUMENT and message.document:
+        return {"kind": "document", "file_id": message.document.file_id}
+    if content_type == ContentType.AUDIO and message.audio:
+        return {"kind": "audio", "file_id": message.audio.file_id}
+    return None
+
+
+def extract_media_group_payload(messages: list[Message]) -> dict[str, Any]:
+    """Собирает несколько сообщений одного media_group_id в единый payload альбома."""
+    ordered = sorted(messages, key=lambda m: getattr(m, "message_id", 0))
+    items: list[dict[str, str]] = []
+    for msg in ordered:
+        item = _extract_media_group_item(msg)
+        if item:
+            items.append(item)
+    if len(items) < 2:
+        return extract_broadcast_payload(ordered[0])
+
+    rich_caption = ""
+    for msg in ordered:
+        cand = _extract_rich_text(msg, is_caption=True)
+        if cand:
+            rich_caption = cand
+            break
+
+    caption, btn = _split_inline_url_button(rich_caption)
+    followup_text = ""
+    if caption and _plain_text_len(caption) > 1024:
+        followup_text = caption
+        caption = ""
+    if btn and not followup_text:
+        # Telegram sendMediaGroup не поддерживает reply_markup напрямую — выносим текст/кнопку следом
+        followup_text = caption or btn["text"]
+        caption = ""
+
+    payload: dict[str, Any] = {"kind": "media_group", "items": items[:10], "caption": caption}
+    if followup_text:
+        payload["followup_text"] = followup_text
+    if btn:
+        payload["button"] = btn
+    return payload
+
+
 async def send_broadcast_preview(message: Message, payload: dict[str, Any]) -> None:
     """Показывает админу, как Telegram разберёт HTML, кнопку и перенос длинной подписи, до подтверждения."""
     kind = payload.get("kind")
@@ -1025,6 +1084,20 @@ async def send_broadcast_preview(message: Message, payload: dict[str, Any]) -> N
         return
     if kind == "copy":
         await message.reply("📎 Это сообщение будет скопировано как есть. HTML-теги в нём не разберутся.")
+        return
+    if kind == "media_group":
+        media = build_input_media_group(payload.get("items") or [], caption=payload.get("caption") or "")
+        await message.answer_media_group(media=media)
+        followup_mg = payload.get("followup_text") or ""
+        if followup_mg:
+            follow_mg_kwargs: dict[str, Any] = {"parse_mode": "HTML"}
+            if markup:
+                follow_mg_kwargs["reply_markup"] = markup
+            await message.answer(followup_mg, **follow_mg_kwargs)
+            await message.answer(
+                "ℹ️ <i>Длинная подпись или кнопка-ссылка уйдут отдельным сообщением сразу после альбома.</i>",
+                parse_mode="HTML",
+            )
         return
     method_name = _BROADCAST_PREVIEW_METHODS.get(kind or "")
     if not method_name:
@@ -1087,8 +1160,22 @@ async def on_broadcast_received(*args, **kwargs):
     # Support both aiogram-dialog callback signature (message, message_input, manager)
     # and test signature (message, manager)
     message, manager = _parse_broadcast_handler_args(*args, **kwargs)
+    media_group_id = getattr(message, "media_group_id", None)
+    if isinstance(media_group_id, str) and media_group_id:
+        group_key = f"{message.chat.id}:{media_group_id}"
+        if group_key in _MEDIA_GROUP_BUFFERS:
+            _MEDIA_GROUP_BUFFERS[group_key].append(message)
+            return
+        _MEDIA_GROUP_BUFFERS[group_key] = [message]
+        try:
+            await asyncio.sleep(_MEDIA_GROUP_COLLECT_DELAY)
+        finally:
+            collected = _MEDIA_GROUP_BUFFERS.pop(group_key, [message])
+        payload = extract_media_group_payload(collected)
+    else:
+        payload = extract_broadcast_payload(message)
+
     user_data_manager: UserDataManager = manager.middleware_data.get("user_data_manager")
-    payload = extract_broadcast_payload(message)
     target = manager.dialog_data.get("broadcast_target", "all")
     if target == "groups":
         from core.group_chat_manager import GroupChatManager
@@ -1146,6 +1233,14 @@ async def on_test_broadcast_self(callback: CallbackQuery, button: Button, manage
         send_message_task.send(uid, payload.get("text") or "", markup_json)
     elif kind == "copy" and payload.get("from_chat_id") and payload.get("message_id"):
         copy_message_task.send(uid, payload["from_chat_id"], payload["message_id"])
+    elif kind == "media_group" and payload.get("items"):
+        send_media_group_task.send(
+            uid,
+            payload["items"],
+            payload.get("caption") or "",
+            payload.get("followup_text") or "",
+            markup_json,
+        )
     elif payload.get("file_id"):
         send_media_task.send(
             uid,
@@ -1163,9 +1258,13 @@ async def get_broadcast_confirm_data(dialog_manager: DialogManager, **kwargs: An
     user_ids = dialog_manager.dialog_data.get("broadcast_user_ids") or []
     kind = payload.get("kind") or "text"
     target = dialog_manager.dialog_data.get("broadcast_target") or "all"
+    if kind == "media_group":
+        kind_label = f"альбом ({len(payload.get('items') or [])} медиа) с HTML-подписью"
+    else:
+        kind_label = _BROADCAST_KIND_LABELS.get(kind, kind)
     return {
         "recipient_count": len(user_ids),
-        "kind_label": _BROADCAST_KIND_LABELS.get(kind, kind),
+        "kind_label": kind_label,
         "target_label": _BROADCAST_TARGET_LABELS.get(target, target),
     }
 
@@ -1216,6 +1315,29 @@ async def on_confirm_broadcast_send(callback: CallbackQuery, button: Button, man
                     for user_id in user_ids:
                         copy_message_task.send(user_id, from_chat_id, message_id)
                         TASKS_SENT_TO_QUEUE.labels(actor_name="copy_message_task").inc()
+                        sent_count += 1
+                        if sent_count % 50 == 0:
+                            await asyncio.sleep(0)
+            elif kind == "media_group":
+                items = payload.get("items") or []
+                caption_template = payload.get("caption") or ""
+                followup_template = payload.get("followup_text") or ""
+                needs_mg_info = target != "groups" and (
+                    _has_template_placeholders(caption_template) or _has_template_placeholders(followup_template)
+                )
+                if items:
+                    for user_id in user_ids:
+                        caption = caption_template
+                        followup = followup_template
+                        if needs_mg_info:
+                            user_info = await udm.get_full_user_info(user_id)
+                            if user_info:
+                                if caption:
+                                    caption = render_template(caption, user_info)
+                                if followup:
+                                    followup = render_template(followup, user_info)
+                        send_media_group_task.send(user_id, items, caption, followup, markup_json)
+                        TASKS_SENT_TO_QUEUE.labels(actor_name="send_media_group_task").inc()
                         sent_count += 1
                         if sent_count % 50 == 0:
                             await asyncio.sleep(0)
@@ -1651,7 +1773,7 @@ admin_dialog = Dialog(
     ),
     Window(
         Const(
-            "Введите сообщение для рассылки: текст, фото, видео или документ.\n\n"
+            "Введите сообщение для рассылки: текст, фото, альбом (несколько фото/видео), видео или документ.\n\n"
             "Текст и подписи уходят как Telegram HTML (при пересылке сохраняется форматирование!).\n"
             "Подпись &gt; 1024 символов для медиа автоматически уйдёт отдельным текстом следом.\n"
             "Опционально последней строкой добавьте кнопку-ссылку:\n"
