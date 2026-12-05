@@ -319,12 +319,17 @@ class TestGetThemeData:
         udm.get_user_language.return_value = "ru"
         udm.get_user_theme.return_value = "dark"
         dm = make_dm(middleware={"user_data_manager": udm})
+        dm.dialog_data["theme_category"] = "base"
         data = await sm.get_theme_data(dm)
+        assert data["selected_category"] == "base"
         assert any(t["is_current"] for t in data["themes"])
+        assert data["theme_categories"]
+        assert data["theme_showcase_path"].endswith(".jpg")
 
     async def test_without_user_data_manager(self):
         dm = make_dm(middleware={})
         data = await sm.get_theme_data(dm)
+        assert data["selected_category"] == "new"
         assert data["themes"]
 
     async def test_theme_lookup_error_falls_back(self):
@@ -334,6 +339,20 @@ class TestGetThemeData:
         dm = make_dm(middleware={"user_data_manager": udm})
         data = await sm.get_theme_data(dm)
         assert data["current_theme"]
+
+    async def test_on_theme_category_selected_updates_dialog_data(self):
+        dm = make_dm()
+        cb = make_callback()
+        await sm.on_theme_category_selected(cb, MagicMock(), dm, "art")
+        assert dm.dialog_data["theme_category"] == "art"
+        cb.answer.assert_awaited()
+
+    async def test_on_theme_category_selected_answer_raises(self):
+        dm = make_dm()
+        cb = make_callback()
+        cb.answer.side_effect = RuntimeError("expired")
+        await sm.on_theme_category_selected(cb, MagicMock(), dm, "invalid")
+        assert dm.dialog_data["theme_category"] == "new"
 
 
 # ---------------------------------------------------------------------------

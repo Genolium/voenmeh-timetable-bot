@@ -413,10 +413,17 @@ async def test_generate_bg_missing_asset(monkeypatch, tmp_path):
 
     monkeypatch.setattr(
         "core.themes.get_theme_meta",
-        lambda theme_id: ThemeMeta(id="ghost", name_key="n", desc_key="d", bg_image_key="ghost"),
+        lambda theme_id: ThemeMeta(
+            id="nonexistent_theme_xyz", name_key="n", desc_key="d", bg_image_key="nonexistent_theme_xyz"
+        ),
     )
-    assert await ig.generate_schedule_image(_schedule(), "Нечетная", "G1", str(tmp_path / "o.png"), user_theme="ghost") is True
-    assert ig._bg_images_cache["ghost"] == ""
+    assert (
+        await ig.generate_schedule_image(
+            _schedule(), "Нечетная", "G1", str(tmp_path / "o.png"), user_theme="nonexistent_theme_xyz"
+        )
+        is True
+    )
+    assert ig._bg_images_cache["nonexistent_theme_xyz"] == ""
 
 
 # ---------------------------------------------------------------------------

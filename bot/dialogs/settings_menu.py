@@ -6,9 +6,16 @@ from aiogram_dialog.widgets.kbd import Button, Column, Group, Row, Select, Switc
 from aiogram_dialog.widgets.media import StaticMedia
 from aiogram_dialog.widgets.text import Format, Jinja
 
-from core.config import THEMES_SHOWCASE_IMAGE_PATH, news_channel_url
+from core.config import THEMES_SHOWCASE_IMAGE_PATH, get_theme_showcase_path, news_channel_url
 from core.i18n import i18n
-from core.themes import DEFAULT_THEME, THEMES, get_theme_meta
+from core.themes import (
+    DEFAULT_THEME,
+    THEME_CATEGORIES,
+    THEME_CATEGORY_BY_ID,
+    get_theme_meta,
+    get_themes_by_category,
+    normalize_theme_category,
+)
 from core.user_data import UserDataManager
 
 from .constants import WidgetIds
@@ -283,8 +290,17 @@ async def on_theme_selected(callback: CallbackQuery, widget: Select, manager: Di
     await manager.switch_to(SettingsMenu.main)
 
 
+async def on_theme_category_selected(callback: CallbackQuery, widget: Select, manager: DialogManager, item_id: str) -> None:
+    """Переключает активную категорию тем в окне выбора."""
+    manager.dialog_data["theme_category"] = normalize_theme_category(item_id)
+    try:
+        await callback.answer()
+    except Exception:
+        pass
+
+
 async def get_theme_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[str, Any]:
-    """Возвращает текущую тему и список тем с пометкой текущей."""
+    """Возвращает текущую тему, категории и список тем активной категории."""
     user_data_manager: UserDataManager | None = dialog_manager.middleware_data.get("user_data_manager")
     assert dialog_manager.event.from_user is not None
     user_id = dialog_manager.event.from_user.id
@@ -305,6 +321,18 @@ async def get_theme_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[s
     current_meta = get_theme_meta(current_theme)
     current_theme_name = _(current_meta.name_key)
 
+    selected_category = normalize_theme_category(dialog_manager.dialog_data.get("theme_category"))
+    selected_category_name = _(THEME_CATEGORY_BY_ID[selected_category].name_key)
+
+    theme_categories = [
+        {
+            "id": cat.id,
+            "name": _(cat.name_key),
+            "is_selected": cat.id == selected_category,
+        }
+        for cat in THEME_CATEGORIES
+    ]
+
     themes = [
         {
             "id": t.id,
@@ -312,14 +340,18 @@ async def get_theme_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[s
             "description": _(t.desc_key),
             "is_current": t.id == current_theme,
         }
-        for t in THEMES
+        for t in get_themes_by_category(selected_category)
     ]
     return {
         "current_theme": current_theme_name,
+        "selected_category": selected_category,
+        "theme_categories": theme_categories,
+        "theme_showcase_path": str(get_theme_showcase_path(selected_category)),
         "themes": themes,
         "btn_back": _("btn_back"),
         "theme_select_title": _("theme_select_title"),
         "theme_current_fmt": _("theme_current_fmt", current_theme=current_theme_name),
+        "theme_category_fmt": _("theme_category_fmt", category=selected_category_name),
         "theme_available_label": _("theme_available_label"),
     }
 
@@ -508,10 +540,20 @@ settings_dialog = Dialog(
         parse_mode="HTML",
     ),
     Window(
-        StaticMedia(path=THEMES_SHOWCASE_IMAGE_PATH),
+        StaticMedia(path=Format("{theme_showcase_path}")),
         Format("{theme_select_title}"),
         Format("{theme_current_fmt}"),
-        Format("{theme_available_label}"),
+        Format("{theme_category_fmt}"),
+        Group(
+            Select(
+                Jinja("{% if item.is_selected %}▸ {{ item.name }} ◂{% else %}{{ item.name }}{% endif %}"),
+                id="select_theme_category",
+                item_id_getter=lambda item: item["id"],
+                items="theme_categories",
+                on_click=on_theme_category_selected,
+            ),
+            width=2,
+        ),
         Group(
             Select(
                 Jinja("{% if item.is_current %}" "✅ {{ item.name }}" "{% else %}" "🔘 {{ item.name }}" "{% endif %}"),

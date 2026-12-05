@@ -29,7 +29,17 @@ from core.i18n import I18n
 from core.schedule_diff import ChangeType, GroupScheduleDiff, LessonChange, ScheduleDiffDetector, ScheduleDiffFormatter
 from core.semester_calendar import SemesterInfo, get_semester_info
 from core.text_utils import normalize_group_name, transliterate_failed_search
-from core.themes import DEFAULT_THEME, get_all_theme_ids, get_theme_meta, is_valid_theme
+from core.themes import (
+    DEFAULT_THEME,
+    DEFAULT_THEME_CATEGORY,
+    THEME_CATEGORIES,
+    get_all_theme_ids,
+    get_theme_meta,
+    get_themes_by_category,
+    get_themes_sorted,
+    is_valid_theme,
+    normalize_theme_category,
+)
 from core.time_utils import now_msk_naive, to_msk_naive, utc_now_aware
 
 # ---------------------------------------------------------------------------
@@ -57,8 +67,53 @@ def test_get_all_theme_ids():
     ids = get_all_theme_ids()
     assert "standard" in ids
     assert "vice" in ids
+    assert "winter" in ids
+    assert "ghost" in ids
     assert get_theme_meta("vice").bg_image_key == "vice"
+    assert get_theme_meta("ghost").bg_image_key == "ghost"
     assert len(ids) == len(set(ids))
+
+
+def test_theme_categories_and_sorting():
+    assert normalize_theme_category("art") == "art"
+    assert normalize_theme_category("TECH") == "tech"
+    assert normalize_theme_category("unknown") == DEFAULT_THEME_CATEGORY
+    assert normalize_theme_category(None) == DEFAULT_THEME_CATEGORY
+    assert normalize_theme_category(123) == DEFAULT_THEME_CATEGORY  # type: ignore[arg-type]
+
+    new_themes = get_themes_by_category("new")
+    assert len(new_themes) == 10
+    assert all(t.is_new for t in new_themes)
+
+    art_themes = get_themes_by_category("art")
+    assert [t.id for t in art_themes][:4] == ["winter", "dune", "sakura", "cherry"]
+    assert [t.id for t in art_themes][4:] == ["vice", "rain"]
+
+    # Every theme in non-virtual categories must cover all themes exactly once
+    non_new_ids = [t.id for cat in THEME_CATEGORIES if cat.id != "new" for t in get_themes_by_category(cat.id)]
+    assert set(non_new_ids) == set(get_all_theme_ids())
+    assert len(non_new_ids) == len(get_all_theme_ids())
+
+    all_sorted = get_themes_sorted()
+    assert len(all_sorted) == len(get_all_theme_ids())
+    assert all(t.is_new for t in all_sorted[:10])
+    assert all_sorted[10].id == "standard"
+
+
+def test_get_theme_showcase_path(monkeypatch, tmp_path):
+    from core import config
+
+    monkeypatch.setattr(config, "MEDIA_PATH", tmp_path)
+    monkeypatch.setattr(config, "THEMES_SHOWCASE_IMAGE_PATH", tmp_path / "themes_showcase.jpg")
+
+    # Fallback when category file does not exist
+    assert config.get_theme_showcase_path("art") == tmp_path / "themes_showcase.jpg"
+
+    # Returns category showcase when present
+    art_file = tmp_path / "themes_showcase_art.jpg"
+    art_file.write_bytes(b"jpg")
+    assert config.get_theme_showcase_path("art") == art_file
+    assert config.get_theme_showcase_path("unknown") == tmp_path / "themes_showcase.jpg"
 
 
 # ---------------------------------------------------------------------------

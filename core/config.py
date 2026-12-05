@@ -73,6 +73,16 @@ WELCOME_IMAGE_PATH = MEDIA_PATH / "welcome.png"
 NO_LESSONS_IMAGE_PATH = MEDIA_PATH / "no_lessons.png"
 THEMES_SHOWCASE_IMAGE_PATH = MEDIA_PATH / "themes_showcase.jpg"
 
+
+def get_theme_showcase_path(category_id: str | None) -> Path:
+    """Возвращает путь к витрине конкретной категории тем с fallback на общую витрину."""
+    from core.themes import normalize_theme_category
+
+    normalized = normalize_theme_category(category_id)
+    candidate = MEDIA_PATH / f"themes_showcase_{normalized}.jpg"
+    return candidate if candidate.exists() else THEMES_SHOWCASE_IMAGE_PATH
+
+
 # Медиа для диалога поиска
 SEARCH_IMAGE_PATH = MEDIA_PATH / "search_main.png"
 TEACHER_IMAGE_PATH = MEDIA_PATH / "search_teacher.png"
