@@ -49,7 +49,7 @@ from bot.scheduler import setup_scheduler
 from core.alert_webhook import run_alert_webhook_server
 
 # --- Импорты ядра ---
-from core.bot_identity import set_bot_username
+from core.bot_identity import decode_group_deeplink_payload, set_bot_username
 from core.business_alerts import start_business_monitoring
 from core.config import ADMIN_IDS, settings
 from core.event_tracker import EventTracker, sanitize_acq_source, track_event
@@ -188,7 +188,15 @@ async def start_command_handler(message: Message, dialog_manager: DialogManager,
 
     try:
         raw_start_args = (command.args or "").strip() if command and getattr(command, "args", None) else ""
-        clean_source = sanitize_acq_source(raw_start_args)
+        timetable_manager = dialog_manager.middleware_data.get("manager")
+        invited_group = (
+            decode_group_deeplink_payload(raw_start_args, timetable_manager._schedules.keys())
+            if raw_start_args.startswith("grp_")
+            and timetable_manager
+            and isinstance(getattr(timetable_manager, "_schedules", None), dict)
+            else None
+        )
+        clean_source = sanitize_acq_source(f"grp:{invited_group}" if invited_group else raw_start_args)
         if clean_source and hasattr(user_data_manager, "set_user_acq_source"):
             try:
                 maybe_coro = user_data_manager.set_user_acq_source(message.from_user.id, clean_source)
@@ -197,10 +205,54 @@ async def start_command_handler(message: Message, dialog_manager: DialogManager,
             except Exception:
                 logging.debug("Failed to persist acq_source for user %s", message.from_user.id)
 
+        # Deep link приглашения группы: t.me/bot?start=grp_<payload>
+        if invited_group:
+            track_event(
+                dialog_manager.middleware_data,
+                message.from_user.id,
+                "domain",
+                "share_group",
+                "deep_link_group_opened",
+                {"group": invited_group},
+            )
+            saved_group = await user_data_manager.get_user_group(message.from_user.id)
+            if saved_group:
+                await dialog_manager.start(
+                    Schedule.view,
+                    data={"group": invited_group},
+                    mode=StartMode.RESET_STACK,
+                )
+                return
+
+            track_event(
+                dialog_manager.middleware_data,
+                message.from_user.id,
+                "domain",
+                "onboarding",
+                "onboarding_start",
+                {"source": clean_source} if clean_source else None,
+            )
+            lang_code = str(getattr(message.from_user, "language_code", "") or "").lower()
+            if lang_code.startswith("ru"):
+                try:
+                    await user_data_manager.register_user(
+                        user_id=message.from_user.id,
+                        username=getattr(message.from_user, "username", None),
+                        acq_source=clean_source,
+                    )
+                    await user_data_manager.set_user_language(message.from_user.id, "ru")
+                except Exception:
+                    logging.exception("Failed to persist ru language during group deep-link onboarding")
+            await dialog_manager.start(
+                MainMenu.confirm_invited_group,
+                data={"invited_group": invited_group},
+                mode=StartMode.RESET_STACK,
+            )
+            return
+
         # Deep link: t.me/bot?start=group_О735Б — предпросмотр без смены сохранённой группы.
         if command and command.args and command.args.startswith("group_"):
             deep_group = normalize_group_name(command.args[len("group_") :])
-            timetable_manager = dialog_manager.middleware_data.get("manager")
             if deep_group and timetable_manager and deep_group in timetable_manager._schedules:
                 track_event(
                     dialog_manager.middleware_data,

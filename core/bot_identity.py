@@ -1,9 +1,17 @@
-"""Cached Telegram bot username from get_me(), used in about, inline and locales."""
+"""Cached Telegram bot username from get_me(), plus Telegram-safe group deep-link helpers."""
 
 from __future__ import annotations
 
+import base64
+from collections.abc import Iterable
+from urllib.parse import urlencode
+
+from core.i18n import i18n
+from core.text_utils import normalize_group_name
+
 _BOT_USERNAME: str | None = None
 _FALLBACK_USERNAME = "voenmeh_bot"
+GROUP_DEEPLINK_PREFIX = "grp_"
 
 
 def set_bot_username(username: str | None) -> None:
@@ -15,6 +23,11 @@ def set_bot_username(username: str | None) -> None:
     _BOT_USERNAME = str(username).lstrip("@").strip() or None
 
 
+def has_cached_bot_username() -> bool:
+    """Return True when live bot username has already been fetched via get_me()."""
+    return _BOT_USERNAME is not None
+
+
 def get_bot_username() -> str:
     """Return the cached username or a stable fallback."""
     return _BOT_USERNAME or _FALLBACK_USERNAME
@@ -23,3 +36,61 @@ def get_bot_username() -> str:
 def bot_mention() -> str:
     """Return @username for copy-paste into Telegram."""
     return f"@{get_bot_username()}"
+
+
+def is_shareable_group(target: str | None) -> bool:
+    """Return True for student group codes (e.g. О735Б, КВ52), False for teachers or N/A."""
+    clean = str(target or "").strip()
+    return bool(clean and " " not in clean and any(ch.isdigit() for ch in clean))
+
+
+def encode_group_deeplink_payload(group: str) -> str:
+    """Encode a group code into a Telegram-safe ASCII start payload (`grp_<base64url>`)."""
+    clean = str(group or "").strip().upper()
+    if not clean:
+        return ""
+    encoded = base64.urlsafe_b64encode(clean.encode("utf-8")).decode("ascii").rstrip("=")
+    return f"{GROUP_DEEPLINK_PREFIX}{encoded}"
+
+
+def decode_group_deeplink_payload(raw_args: str | None, available_groups: Iterable[str]) -> str | None:
+    """Decode `grp_<payload>` (base64url or direct/Latin group code) against known schedules."""
+    raw = str(raw_args or "").strip()
+    if not raw.startswith(GROUP_DEEPLINK_PREFIX):
+        return None
+    token = raw[len(GROUP_DEEPLINK_PREFIX) :].strip()
+    if not token:
+        return None
+
+    available_map = {str(g).upper(): str(g) for g in available_groups if not str(g).startswith("__")}
+    direct = normalize_group_name(token)
+    if direct and direct in available_map:
+        return available_map[direct]
+
+    padded = token + ("=" * (-len(token) % 4))
+    try:
+        decoded_str = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+    except Exception:
+        return None
+
+    normalized = normalize_group_name(decoded_str)
+    if normalized and normalized in available_map:
+        return available_map[normalized]
+    return None
+
+
+def build_group_deeplink(group: str, username: str | None = None) -> str:
+    """Build `https://t.me/<bot>?start=grp_<payload>` deep-link for a student group."""
+    bot_user = (username or get_bot_username()).lstrip("@").strip()
+    payload = encode_group_deeplink_payload(group)
+    if not payload:
+        return f"https://t.me/{bot_user}"
+    return f"https://t.me/{bot_user}?start={payload}"
+
+
+def build_group_share_url(group: str, *, lang: str = "ru", username: str | None = None) -> str:
+    """Build a native Telegram share URL (`https://t.me/share/url?...`) for a group."""
+    deep_link = build_group_deeplink(group, username=username)
+    share_text = i18n.get("share_group_invite_text", lang=lang, group=group)
+    query = urlencode({"url": deep_link, "text": share_text})
+    return f"https://t.me/share/url?{query}"

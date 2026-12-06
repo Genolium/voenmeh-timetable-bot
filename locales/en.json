@@ -414,5 +414,12 @@
     "settings_diff_label": "Schedule change alerts",
     "settings_btn_enable_diff": "Enable changes",
     "settings_btn_disable_diff": "Disable changes",
-    "btn_change_role": "👤 Change role"
+    "btn_change_role": "👤 Change role",
+    "btn_share_group": "📤 Share with group",
+    "btn_share_pick_chat": "📤 Send to group chat",
+    "share_group_invite_text": "Schedule for group {group} in Telegram — daily classes, week image, and change alerts 👇",
+    "share_group_message": "📤 <b>Share schedule for group {group}</b>\n\nTap the button below to forward the link to your group chat — classmates can open it in 1 tap:\n<code>{link}</code>",
+    "invited_group_title": "🎓 <b>Schedule for group {group}</b>\n\nYou opened a group invite link. Confirm to open the schedule right away and receive class reminders:",
+    "btn_confirm_invited_group": "✅ Yes, my group is {group}",
+    "btn_choose_other_group": "🔍 Choose another group"
 }
