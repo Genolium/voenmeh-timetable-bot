@@ -144,6 +144,8 @@ class TestExamParsingHelpers:
             "Е461С",
             "19.01.2027 Вторник",
             "утро",
+            "ПРИМЕЧАНИЕ",
+            "20.12.2026 Воскресенье",
         ]
         sheet1 = (
             '<row r="1"><c r="BADREF" t="s"><v>0</v></c></row>'
@@ -165,20 +167,28 @@ class TestExamParsingHelpers:
             '<row r="4"><c r="A4" t="s"><v>10</v></c><c r="B4" t="s"><v>11</v></c><c r="C4" t="s"><v>8</v></c></row>'
             '<row r="5"><c r="A5" t="inlineStr"><is><t>not-a-date</t></is></c><c r="B5" t="s"><v>11</v></c></row>'
         )
+        sheet_early = (
+            '<row r="3"><c r="A3" t="s"><v>0</v></c><c r="B3" t="s"><v>1</v></c>'
+            '<c r="C3" t="s"><v>2</v></c><c r="D3" t="s"><v>12</v></c></row>'
+            '<row r="4"><c r="B4" t="s"><v>5</v></c></row>'
+            '<row r="5"><c r="A5" t="s"><v>13</v></c><c r="B5" t="s"><v>5</v></c><c r="C5" t="s"><v>6</v></c></row>'
+        )
         raw = _build_minimal_xlsx(
             [
                 ("Лист1", sheet1),
                 ("EmptyHeader", sheet_no_header),
                 ("NoGroups", sheet_no_groups),
                 ("Лист4", sheet_later),
+                ("ЛистEarly", sheet_early),
             ],
             shared_strings=shared,
         )
         groups, min_iso, max_iso = parse_xlsx_exam_bytes(raw, source_name="test.xlsx")
-        assert min_iso == "2026-12-28"
+        assert min_iso == "2026-12-20"
         assert max_iso == "2027-01-19"
-        assert len(groups["О735Б"]["exams"]) == 3
+        assert len(groups["О735Б"]["exams"]) == 4
         assert groups["О735Б"]["exams"][0]["subject"] == "ФИЗИКА"
+        assert groups["О735Б"]["session_start"] == "2026-12-20"
         assert groups["Е461С"]["exams"] == []
         assert groups["Е461С"]["session_start"] == "2027-01-19"
 
@@ -235,8 +245,26 @@ class TestExamFetchCacheAndFormatting:
         )
         xlsx1 = _build_minimal_xlsx([("S1", sheet_xml)], shared_strings=shared)
 
-        shared2 = ["ДАТА", "СМЕНА", "О735Б", "21.12.2026 Понедельник", "утро", "ХИМИЯ Петров П.П. 101"]
-        xlsx2 = _build_minimal_xlsx([("S1", sheet_xml)], shared_strings=shared2)
+        shared2 = [
+            "ДАТА",
+            "СМЕНА",
+            "О735Б",
+            "21.12.2026 Понедельник",
+            "утро",
+            "ХИМИЯ Петров П.П. 101",
+            "25.01.2027 Понедельник",
+            "НОВГ1",
+        ]
+        sheet_xml2 = (
+            '<row r="3"><c r="A3" t="s"><v>0</v></c><c r="B3" t="s"><v>1</v></c><c r="C3" t="s"><v>2</v></c></row>'
+            '<row r="4"><c r="A4" t="s"><v>3</v></c><c r="B4" t="s"><v>4</v></c><c r="C4" t="s"><v>5</v></c></row>'
+            '<row r="5"><c r="A5" t="s"><v>6</v></c></row>'
+        )
+        sheet_xml2_nodates = '<row r="3"><c r="A3" t="s"><v>0</v></c><c r="B3" t="s"><v>7</v></c></row>'
+        xlsx2 = _build_minimal_xlsx(
+            [("S1", sheet_xml2), ("S2", sheet_xml2_nodates)],
+            shared_strings=shared2,
+        )
 
         page = (
             '<a href="https://voenmeh.ru/1.xlsx">1</a>'
@@ -255,9 +283,10 @@ class TestExamFetchCacheAndFormatting:
         )
         res = await fetch_and_parse_exam_schedules(session=client)  # type: ignore[arg-type]
         assert res is not None
-        assert res["total_groups"] == 1
+        assert res["total_groups"] == 2
         assert res["total_exams"] == 2
         assert res["groups"]["О735Б"]["session_start"] == "2026-12-21"
+        assert res["groups"]["О735Б"]["session_end"] == "2027-01-25"
 
         bad_cli = _FakeClient({"https://voenmeh.ru/obrazovanie/exam/": _FakeResp(500)})
         assert await fetch_and_parse_exam_schedules(session=bad_cli) is None  # type: ignore[arg-type]
@@ -474,11 +503,14 @@ class TestExamFetchCacheAndFormatting:
             {
                 "session_start": None,
                 "session_end": None,
-                "exams": [{"date_iso": "bad", "date_label": "01.02", "subject": "X", "teacher": "", "room": ""}],
+                "exams": [
+                    {"date_iso": "bad", "date_label": "01.02", "subject": "X", "teacher": "", "room": ""},
+                    {"date_iso": None, "date_label": "02.02", "subject": "Y", "teacher": "", "room": ""},
+                ],
             },
             lang="ru",
         )
-        assert "01.02" in no_dates and "Источник:" in no_dates
+        assert "01.02" in no_dates and "02.02" in no_dates and "Источник:" in no_dates
 
         assert build_exam_share_url("О735Б", username="bstu_timetable_bot").startswith("https://t.me/share/url?")
         fall, spring = resolve_semester_dates(date(2027, 1, 15))
@@ -558,6 +590,8 @@ class TestExamImageRenderAndTasks:
         bot.send_photo = AsyncMock(return_value=SimpleNamespace(photo=[SimpleNamespace(file_id="fid1")]))
         status, msg = await _deliver_exam_photo(bot, 1, "fid1", {}, "follow", None)
         assert status == "ok" and msg is not None and bot.send_message.await_count == 1
+        status_no_fw, _ = await _deliver_exam_photo(bot, 1, "fid1", {}, "", None)
+        assert status_no_fw == "ok" and bot.send_message.await_count == 1
 
         bot.send_photo = AsyncMock(side_effect=TelegramForbiddenError(method=MagicMock(), message="forbidden"))
         with patch("bot.tasks._mark_user_as_blocked", new=AsyncMock()) as m_blk:
@@ -686,12 +720,16 @@ class TestExamImageRenderAndTasks:
         with (
             patch("bot.tasks.get_redis_client", return_value=r4),
             patch("bot.tasks.get_worker_bot", new=AsyncMock(return_value=bot)),
-            patch("bot.tasks.is_shareable_group", return_value=False),
+            patch("core.bot_identity.is_shareable_group", return_value=False),
             patch("bot.tasks._ensure_exam_card_file", new=AsyncMock(return_value=img_file)),
             patch("bot.tasks._deliver_exam_photo", new=AsyncMock(return_value=("ok", SimpleNamespace(photo=[])))) as d4,
         ):
             await _send_exam_card(1, "ТЕСТ")
             assert d4.await_args.args[4] != ""
+
+        r_no_aclose = SimpleNamespace(get=AsyncMock(return_value=None))
+        with patch("bot.tasks.get_redis_client", return_value=r_no_aclose):
+            await _send_exam_card(1, "О735Б")
 
         r5 = AsyncMock()
         r5.get = AsyncMock(side_effect=[json.dumps(exam_data), None])
@@ -822,6 +860,8 @@ class TestManagerAndSchedulerSession:
             assert mock_send.send.call_args_list[1].args[0] == 2
 
         with patch("bot.scheduler.refresh_exam_schedule", new=AsyncMock(return_value={"total_groups": 5})):
+            await update_exam_schedule_job(AsyncMock())
+        with patch("bot.scheduler.refresh_exam_schedule", new=AsyncMock(return_value=None)):
             await update_exam_schedule_job(AsyncMock())
         with patch("bot.scheduler.refresh_exam_schedule", new=AsyncMock(side_effect=RuntimeError("err"))):
             await update_exam_schedule_job(AsyncMock())
@@ -1003,8 +1043,14 @@ class TestDialogsUserDataAndBroadcast:
             assert "обновлено" in cb.message.answer.await_args.args[0]
             assert mgr.middleware_data["manager"]._exam_schedule_cache is None
 
+        mgr_no_tm = MagicMock(middleware_data={"redis_client": r_empty})
+        with patch("bot.dialogs.admin_menu.refresh_exam_schedule", new=AsyncMock(return_value=exam_data)):
+            await on_exam_refresh(cb, MagicMock(), mgr_no_tm)
+
         r_full = AsyncMock()
         r_full.get = AsyncMock(return_value=json.dumps(exam_data))
+        res_no_udm = await get_exam_broadcast_data(MagicMock(middleware_data={"redis_client": r_full}))
+        assert res_no_udm["matched_count"] == 0
         mgr.middleware_data["redis_client"] = r_full
         res_full = await get_exam_broadcast_data(mgr)
         assert res_full["has_exam_data"] is True and res_full["matched_count"] == 1
