@@ -6,7 +6,7 @@ import asyncio
 import io
 import json
 import zipfile
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -30,8 +30,15 @@ from bot.dialogs.schedule_view import (
     get_schedule_data,
     on_exams_click,
 )
-from bot.scheduler import evening_broadcast, morning_summary_broadcast, update_exam_schedule_job
+from bot.scheduler import (
+    evening_broadcast,
+    minutely_reminders_checker,
+    morning_summary_broadcast,
+    update_exam_schedule_job,
+)
 from bot.tasks import RetryAfter, _deliver_exam_photo, _ensure_exam_card_file, _send_exam_card, send_exam_card_task
+from bot.text_formatters import generate_dynamic_header, generate_reminder_text
+from core.config import MOSCOW_TZ
 from core.event_tracker import classify_widget_feature
 from core.exam_schedule import (
     build_exam_image_context,
@@ -42,6 +49,7 @@ from core.exam_schedule import (
     format_days_until,
     format_group_exam_schedule,
     format_human_date,
+    get_teacher_exams_for_date,
     is_date_in_session_period,
     load_exam_schedule,
     parse_exam_cell_text,
@@ -53,6 +61,7 @@ from core.exam_schedule import (
 from core.image_generator import generate_exam_schedule_image
 from core.manager import TimetableManager
 from core.semester_calendar import resolve_semester_dates
+from core.summary_advisor import build_schedule_briefing
 from core.user_data import UserDataManager
 
 
@@ -805,7 +814,8 @@ class TestManagerAndSchedulerSession:
                 "even": {"Вторник": [{"subject": "ОБЫЧНАЯ ПАРА", "start_time_raw": "09:00"}]},
             },
             "__teachers_index__": {
-                "Иванов И.И.": [{"day": "Вторник", "week_code": "0", "subject": "ОБЫЧНАЯ ПАРА", "start_time_raw": "09:00"}]
+                "Иванов И.И.": [{"day": "Вторник", "week_code": "0", "subject": "ОБЫЧНАЯ ПАРА", "start_time_raw": "09:00"}],
+                "Князьков А.В.": [],
             },
         }
         tm = TimetableManager(sched_data, redis_mock)
@@ -824,9 +834,15 @@ class TestManagerAndSchedulerSession:
         sess_exam = await tm.get_schedule_for_day("О735Б", target_date=date(2027, 1, 19))
         assert sess_exam is not None and sess_exam["is_session_period"] is True
         assert sess_exam["lessons"][0]["subject"] == "ЭКЗАМЕН ЗИ"
+        assert sess_exam["lessons"][0]["end_time_raw"] == "13:00"
 
         t_sess = await tm.get_teacher_schedule("Иванов И.И.", target_date=date(2027, 1, 12))
         assert t_sess is not None and t_sess["is_session_period"] is True and t_sess["lessons"] == []
+
+        t_exam = await tm.get_teacher_schedule("Князьков А.В.", target_date=date(2027, 1, 19))
+        assert t_exam is not None and len(t_exam["lessons"]) == 1
+        assert t_exam["lessons"][0]["is_exam"] is True
+        assert t_exam["lessons"][0]["groups"] == ["О735Б"]
 
     @pytest.mark.asyncio
     async def test_scheduler_skips_empty_session_days_and_updates_exams(self):
@@ -865,6 +881,155 @@ class TestManagerAndSchedulerSession:
             await update_exam_schedule_job(AsyncMock())
         with patch("bot.scheduler.refresh_exam_schedule", new=AsyncMock(side_effect=RuntimeError("err"))):
             await update_exam_schedule_job(AsyncMock())
+
+    @pytest.mark.asyncio
+    async def test_exam_reminders_briefing_formatter_and_teacher_grouping(self):
+        # 1. get_teacher_exams_for_date edge cases & grouping
+        assert get_teacher_exams_for_date(date(2027, 1, 19), None, "Иванов И.И.") == []
+        assert get_teacher_exams_for_date(date(2027, 1, 19), {"groups": {}}, "") == []
+        assert get_teacher_exams_for_date(date(2027, 1, 19), {"groups": "bad"}, "Иванов И.И.") == []
+
+        teacher_exam_data = {
+            "groups": {
+                "О736Б": {
+                    "exams": [
+                        {
+                            "date_iso": "2027-01-19",
+                            "shift": "утро",
+                            "subject": "БСФ",
+                            "teacher": "Орлов Н.Ю.; Шишкин А.А.",
+                            "room": "406",
+                        },
+                        {
+                            "date_iso": "2027-01-15",
+                            "shift": "утро",
+                            "subject": "ДРУГОЙ ДЕНЬ",
+                            "teacher": "Шишкин А.А.",
+                            "room": "101",
+                        },
+                    ]
+                },
+                "О735Б": {
+                    "exams": [
+                        {
+                            "date_iso": "2027-01-19",
+                            "shift": "утро",
+                            "subject": "БСФ",
+                            "teacher": "Орлов Н.Ю.; Шишкин А.А.",
+                            "room": "406",
+                        },
+                        {
+                            "date_iso": "2027-01-19",
+                            "shift": "утро",
+                            "subject": "БСФ",
+                            "teacher": "Орлов Н.Ю.; Шишкин А.А.",
+                            "room": "406",
+                        },
+                    ]
+                },
+            }
+        }
+        t_exams = get_teacher_exams_for_date(date(2027, 1, 19), teacher_exam_data, "Шишкин А.А.")
+        assert len(t_exams) == 1
+        assert t_exams[0]["groups"] == ["О735Б", "О736Б"]
+        assert t_exams[0]["end_time_raw"] == "13:00"
+
+        # 2. build_schedule_briefing for exam days across locales & roles
+        ex1 = {"is_exam": True, "start_time_raw": "10:00", "end_time_raw": "13:00"}
+        ex2 = {"is_exam": True, "start_time_raw": "14:00", "end_time_raw": "17:00"}
+        ex_no_t = {"is_exam": True, "start_time_raw": "", "end_time_raw": ""}
+        assert "1 экзамен" in build_schedule_briefing([ex1], user_type="student", lang="ru")
+        assert "ни пуха ни пера" in build_schedule_briefing([ex1, ex2], user_type="student", lang="ru")
+        assert "5 экзаменов" in build_schedule_briefing([ex1] * 5, user_type="teacher", lang="ru")
+        assert "начало" not in build_schedule_briefing([ex_no_t], user_type="teacher", lang="ru")
+        assert "1 exam" in build_schedule_briefing([ex1], user_type="student", lang="en")
+        assert "2 exams" in build_schedule_briefing([ex1, ex2], user_type="teacher", lang="en")
+        assert "starts at" not in build_schedule_briefing([ex_no_t], user_type="teacher", lang="en")
+        assert "1 场考试" in build_schedule_briefing([ex1], user_type="student", lang="zh")
+        assert "开始" not in build_schedule_briefing([ex_no_t], user_type="teacher", lang="zh")
+
+        # 3. generate_reminder_text with reminder_type="exam"
+        lesson_ex = {
+            "subject": "ФИЗИКА",
+            "type": "Экзамен",
+            "time": "10:00 (утро)",
+            "start_time_raw": "10:00",
+            "end_time_raw": "13:00",
+            "room": "322*",
+            "teachers": "Иванов И.И.",
+            "is_exam": True,
+        }
+        with patch("bot.text_formatters.random.choice", side_effect=lambda seq: seq[0]):
+            txt_ru = generate_reminder_text(lesson_ex, "exam", None, reminder_time_minutes=20, lang="ru")
+            assert txt_ru is not None and "20 минут" in txt_ru and "ФИЗИКА" in txt_ru
+        with patch("bot.text_formatters.random.choice", side_effect=lambda seq: seq[-1]):
+            txt_no_min = generate_reminder_text(lesson_ex, "exam", None, reminder_time_minutes=20, lang="ru")
+            assert txt_no_min is not None and "ни пуха ни пера" in txt_no_min
+        with patch(
+            "bot.text_formatters.i18n.get",
+            side_effect=["bad-non-list", "🎓 <b>{text}</b>\n\n", "<i>с {teachers}</i>", ""],
+        ):
+            txt_fb = generate_reminder_text(lesson_ex, "exam", None, reminder_time_minutes=15, lang="ru")
+            assert txt_fb is not None and "15 minutes" in txt_fb
+
+        # generate_dynamic_header works cleanly on an exam day
+        fixed_now = MOSCOW_TZ.localize(datetime(2027, 1, 19, 9, 40, 0))
+
+        class _FakeDT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed_now if tz is None else fixed_now.astimezone(tz)
+
+        with patch("bot.text_formatters.datetime", _FakeDT):
+            hdr, bar = generate_dynamic_header([lesson_ex], date(2027, 1, 19), lang="ru")
+            assert "10:00" in hdr and "0/1" in bar
+
+        # 4. minutely_reminders_checker dispatches "exam" reminders at 09:40 & skips invalid-time exams
+        udm = AsyncMock()
+        udm.get_users_for_lesson_reminders_with_type = AsyncMock(
+            return_value=[(101, "О735Б", 20, "ru", "student"), (202, "Иванов И.И.", 20, "ru", "teacher")]
+        )
+        tm = MagicMock()
+        tm.get_schedule_for_day = AsyncMock(
+            return_value={
+                "error": None,
+                "lessons": [
+                    {"subject": "БЕЗ ВРЕМЕНИ", "start_time_raw": "", "is_exam": True},
+                    lesson_ex,
+                    {
+                        "subject": "ВЕЧЕРНИЙ ЭКЗ",
+                        "time": "14:00 (вечер)",
+                        "start_time_raw": "14:00",
+                        "end_time_raw": "17:00",
+                        "is_exam": True,
+                    },
+                ],
+            }
+        )
+        tm.get_teacher_schedule = AsyncMock(return_value={"error": None, "lessons": [lesson_ex]})
+
+        with (
+            patch("bot.scheduler._safe_group_chat_rows", new=AsyncMock(return_value=[])),
+            patch("bot.scheduler.datetime", _FakeDT),
+            patch("bot.scheduler.send_lesson_reminder_task") as mock_rem,
+        ):
+            await minutely_reminders_checker(udm, tm)
+            assert mock_rem.send.call_count == 2
+            assert all(c.args[2] == "exam" for c in mock_rem.send.call_args_list)
+
+        # Exam day with only invalid-time exam -> skipped cleanly
+        udm_only_bad = AsyncMock()
+        udm_only_bad.get_users_for_lesson_reminders_with_type = AsyncMock(return_value=[(101, "О735Б", 20, "ru", "student")])
+        tm.get_schedule_for_day = AsyncMock(
+            return_value={"error": None, "lessons": [{"subject": "X", "start_time_raw": "", "is_exam": True}]}
+        )
+        with (
+            patch("bot.scheduler._safe_group_chat_rows", new=AsyncMock(return_value=[])),
+            patch("bot.scheduler.datetime", _FakeDT),
+            patch("bot.scheduler.send_lesson_reminder_task") as mock_rem2,
+        ):
+            await minutely_reminders_checker(udm_only_bad, tm)
+            mock_rem2.send.assert_not_called()
 
 
 class TestDialogsUserDataAndBroadcast:

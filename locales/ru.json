@@ -310,9 +310,15 @@
         "Пары на сегодня всё! Можно отдыхать.",
         "Учебный день окончен. Хорошего вечера!"
     ],
+    "reminder_exam": [
+        "До экзамена {minutes} минут — собираемся с мыслями!",
+        "Экзамен через {minutes} минут! Не забудьте зачётку.",
+        "Скоро экзамен — ни пуха ни пера!"
+    ],
     "reminder_break_long_fmt": "У вас большой перерыв {duration} минут до {next_time}. {advice}",
     "reminder_break_medium_fmt": "Перерыв {duration} минут до {next_time}. {advice}",
     "reminder_header_first": "🔔 <b>{text}</b>\n\n",
+    "reminder_header_exam": "🎓 <b>{text}</b>\n\n",
     "reminder_header_break": "✅ <b>Пара закончилась!</b>\n{text}\n\n☕️ <b>Следующая пара:</b>\n",
     "reminder_header_final": "🎉 <b>{text}</b>",
     "fmt_teacher_with": "<i>с {teachers}</i>",
