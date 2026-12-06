@@ -8,6 +8,7 @@ from aiogram import Bot
 from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.utils.image_compression import get_telegram_safe_image_path
+from core.bot_identity import build_group_share_url, has_cached_bot_username, is_shareable_group, set_bot_username
 from core.config import MOSCOW_TZ
 from core.image_cache_manager import ImageCacheManager
 from core.image_generator import generate_schedule_image
@@ -83,6 +84,8 @@ class ImageService:
 
         logger.info(f"🎨 Requesting week image for {cache_key} (theme={user_theme or 'standard'})")
 
+        share_group = group if is_shareable_group(group) else None
+
         # Проверяем кэш
         if await self.cache_manager.is_cached(cache_key):
             logger.info(f"✅ Cache HIT for {cache_key}")
@@ -96,7 +99,12 @@ class ImageService:
             else:
                 if user_id:
                     send_success = await self._send_image_to_user(
-                        str(cached_path), user_id, placeholder_msg_id, final_caption, lang=lang
+                        str(cached_path),
+                        user_id,
+                        placeholder_msg_id,
+                        final_caption,
+                        lang=lang,
+                        share_group=share_group,
                     )
                     if not send_success:
                         logger.warning("⚠️ Failed to send cached image, will regenerate")
@@ -125,7 +133,14 @@ class ImageService:
         )
 
         if success and user_id:
-            await self._send_image_to_user(str(generated_path), user_id, placeholder_msg_id, final_caption, lang=lang)
+            await self._send_image_to_user(
+                str(generated_path),
+                user_id,
+                placeholder_msg_id,
+                final_caption,
+                lang=lang,
+                share_group=share_group,
+            )
 
         return success, generated_path
 
@@ -299,6 +314,7 @@ class ImageService:
         placeholder_msg_id: Optional[int],
         final_caption: Optional[str],
         lang: str = "ru",
+        share_group: Optional[str] = None,
     ) -> bool:
         """
         Отправляет изображение пользователю.
@@ -340,23 +356,40 @@ class ImageService:
                 logger.error("❌ Bot instance is not configured in ImageService")
                 return False
 
-            # Клавиатура: оригинал файла + назад (в одном сообщении)
+            # Клавиатура: оригинал файла + назад (+ «Поделиться с группой» для студенческих групп)
             from core.i18n import i18n
 
             btn_original_text = i18n.get("btn_original", lang=lang)
             btn_back_text = i18n.get("btn_back", lang=lang)
 
-            kb = InlineKeyboardMarkup(
-                inline_keyboard=[
+            rows = [
+                [
+                    InlineKeyboardButton(
+                        text=btn_original_text,
+                        callback_data="send_original_file",
+                    ),
+                    InlineKeyboardButton(text=btn_back_text, callback_data="back_to_day_img"),
+                ]
+            ]
+            if share_group and is_shareable_group(share_group):
+                if not has_cached_bot_username():
+                    try:
+                        me = await self.bot.get_me()
+                        me_username = getattr(me, "username", None)
+                        if isinstance(me_username, str) and me_username.strip():
+                            set_bot_username(me_username)
+                    except Exception:
+                        pass
+                rows.append(
                     [
                         InlineKeyboardButton(
-                            text=btn_original_text,
-                            callback_data="send_original_file",
-                        ),
-                        InlineKeyboardButton(text=btn_back_text, callback_data="back_to_day_img"),
+                            text=i18n.get("btn_share_group", lang=lang),
+                            url=build_group_share_url(share_group, lang=lang),
+                        )
                     ]
-                ]
-            )
+                )
+
+            kb = InlineKeyboardMarkup(inline_keyboard=rows)
 
             if placeholder_msg_id:
                 try:

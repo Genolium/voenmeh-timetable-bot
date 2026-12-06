@@ -393,5 +393,12 @@
     "settings_evening_time_title": "🌙 请选择晚间通知时间：",
     "about_error_unavailable": "⚠️ 说明页面暂时不可用。",
     "theme_changed_success": "✅ 主题已更改为 {theme}！",
-    "rate_limit_error": "⏳ 请求过于频繁，请稍后再试。"
+    "rate_limit_error": "⏳ 请求过于频繁，请稍后再试。",
+    "btn_share_group": "📤 分享给班级",
+    "btn_share_pick_chat": "📤 发送到班级群",
+    "share_group_invite_text": "Telegram 上的 {group} 班级课表 — 每日课程、周课表图片及变更提醒 👇",
+    "share_group_message": "📤 <b>分享 {group} 班级课表</b>\n\n点击下方按钮将链接发送到班级群，同学们可一键打开课表：\n<code>{link}</code>",
+    "invited_group_title": "🎓 <b>{group} 班级课表</b>\n\n您通过班级邀请链接打开了机器人。确认即可立即查看课表并接收上课提醒：",
+    "btn_confirm_invited_group": "✅ 是的，我的班级是 {group}",
+    "btn_choose_other_group": "🔍 选择其他班级"
 }
