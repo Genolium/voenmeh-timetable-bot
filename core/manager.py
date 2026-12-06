@@ -9,7 +9,8 @@ from rapidfuzz import fuzz, process
 from redis.asyncio.client import Redis
 
 from core.config import CACHE_LIFETIME, DAY_MAP, MOSCOW_TZ, REDIS_SCHEDULE_CACHE_KEY
-from core.semester_calendar import SemesterInfo, get_semester_info
+from core.exam_schedule import is_date_in_session_period, load_exam_schedule
+from core.semester_calendar import SemesterInfo, get_semester_info, resolve_semester_dates
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,7 @@ class TimetableManager:
         self.semester_start_date = None
         self._use_compression = True  # Включаем сжатие для оптимизации
         self._semester_settings_cache: tuple[float, tuple | None] | None = None
+        self._exam_schedule_cache: tuple[float, dict[str, Any] | None] | None = None
 
         if "period" in self.metadata:
             try:
@@ -248,6 +250,11 @@ class TimetableManager:
 
     async def get_semester_info_for(self, target_date: date) -> SemesterInfo:
         """Возвращает SemesterInfo для даты (для текста и картинок)."""
+        settings = await self._get_cached_semester_settings()
+        fall_semester_start, spring_semester_start = settings if settings else (None, None)
+        return get_semester_info(target_date, fall_semester_start, spring_semester_start)
+
+    async def _get_cached_semester_settings(self) -> tuple | None:
         settings = None
         if hasattr(self, "_semester_settings_manager"):
             now = time.monotonic()
@@ -260,8 +267,23 @@ class TimetableManager:
                     self._semester_settings_cache = (now, settings)
                 except Exception:
                     settings = None
-        fall_semester_start, spring_semester_start = settings if settings else (None, None)
-        return get_semester_info(target_date, fall_semester_start, spring_semester_start)
+        return settings
+
+    async def _get_spring_start_for(self, target_date: date) -> date:
+        settings = await self._get_cached_semester_settings()
+        fall_start, spring_start = settings if settings else (None, None)
+        _, resolved_spring = resolve_semester_dates(target_date, fall_start, spring_start)
+        return resolved_spring
+
+    async def get_exam_schedule(self) -> dict[str, Any] | None:
+        """Возвращает закэшированное расписание экзаменов из Redis (60s in-memory кэш)."""
+        now = time.monotonic()
+        cached = getattr(self, "_exam_schedule_cache", None)
+        if cached and now - cached[0] < 60:
+            return cast("dict[str, Any] | None", cached[1])
+        data = await load_exam_schedule(getattr(self, "redis", None))
+        self._exam_schedule_cache = (now, data)
+        return data
 
     async def get_schedule_for_day(self, group_number: str, target_date: date | None = None) -> dict | None:
         """Возвращает расписание для группы на конкретный день."""
@@ -291,7 +313,17 @@ class TimetableManager:
         week_name = "Нечетная" if week_key == "odd" else "Четная"
         day_name = DAY_MAP[target_date.weekday()]
 
-        lessons = group_schedule.get(week_key, {}).get(day_name, []) if day_name and info.is_active else []
+        exam_data = await self.get_exam_schedule()
+        is_session = False
+        exam_lessons: list[dict[str, Any]] = []
+        if exam_data:
+            spring_start = await self._get_spring_start_for(target_date)
+            is_session, exam_lessons = is_date_in_session_period(target_date, exam_data, group_number.upper(), spring_start)
+
+        if is_session:
+            lessons = exam_lessons
+        else:
+            lessons = group_schedule.get(week_key, {}).get(day_name, []) if day_name and info.is_active else []
 
         try:
             from core.schedule_overrides import get_group_override
@@ -309,6 +341,7 @@ class TimetableManager:
             "week_name": week_name,
             "week_key": week_key,
             "week_number": info.week_number,
+            "is_session_period": is_session,
             "lessons": sorted(
                 lessons,
                 key=lambda x: x.get("start_time_raw", ""),
@@ -426,7 +459,13 @@ class TimetableManager:
         day_name = DAY_MAP[target_date.weekday()]
 
         lessons_for_day = []
-        if day_name and info.is_active:
+        exam_data = await self.get_exam_schedule()
+        is_session = False
+        if exam_data:
+            spring_start = await self._get_spring_start_for(target_date)
+            is_session, _ = is_date_in_session_period(target_date, exam_data, None, spring_start)
+
+        if day_name and info.is_active and not is_session:
             all_teacher_lessons = self._teachers_index.get(exact_match, [])
             for lesson in all_teacher_lessons:
                 if lesson.get("day") == day_name:
@@ -445,6 +484,7 @@ class TimetableManager:
             "week_name": week_name,
             "week_key": week_key_num,
             "week_number": info.week_number,
+            "is_session_period": is_session,
             "lessons": sorted(
                 lessons_for_day,
                 key=lambda x: x.get("start_time_raw", ""),

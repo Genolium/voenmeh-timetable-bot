@@ -30,6 +30,7 @@ from bot.scheduler import evening_broadcast, morning_summary_broadcast
 from bot.tasks import (
     build_input_media_group,
     copy_message_task,
+    send_exam_card_task,
     send_media_group_task,
     send_media_task,
     send_message_task,
@@ -38,6 +39,8 @@ from bot.text_formatters import generate_reminder_text
 from core.config import ADMIN_IDS, MOSCOW_TZ
 from core.db.backups import BackupError, create_db_backup, maybe_decompress_gzip, restore_db_backup
 from core.event_tracker import get_event_analytics, track_event
+from core.exam_schedule import build_exam_share_url, load_exam_schedule, refresh_exam_schedule
+from core.i18n import i18n
 from core.manager import TimetableManager
 from core.metrics import TASKS_SENT_TO_QUEUE
 from core.semester_settings import SemesterSettingsManager
@@ -1470,6 +1473,184 @@ async def on_confirm_broadcast_send(callback: CallbackQuery, button: Button, man
     await manager.switch_to(Admin.menu)
 
 
+async def _get_exam_redis(manager: DialogManager) -> Any:
+    redis_client = manager.middleware_data.get("redis_client")
+    if redis_client is not None:
+        return redis_client
+    udm = manager.middleware_data.get("user_data_manager")
+    if udm and hasattr(udm, "_get_redis_client"):
+        return await udm._get_redis_client()
+    return None
+
+
+def _pick_exam_sample_group(exam_data: dict[str, Any], preferred_group: str | None) -> str | None:
+    groups = exam_data.get("groups") or {}
+    pref_up = str(preferred_group or "").strip().upper()
+    if pref_up and (groups.get(pref_up) or {}).get("exams"):
+        return pref_up
+    if (groups.get("О735Б") or {}).get("exams"):
+        return "О735Б"
+    return next((grp for grp, entry in groups.items() if (entry or {}).get("exams")), None)
+
+
+async def get_exam_broadcast_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[str, Any]:
+    """Готовит статус кэша расписания экзаменов и статистику охвата студентов."""
+    redis_client = await _get_exam_redis(dialog_manager)
+    exam_data = await load_exam_schedule(redis_client)
+    udm = cast(UserDataManager | None, dialog_manager.middleware_data.get("user_data_manager"))
+
+    if not exam_data:
+        return {
+            "exam_status_text": (
+                "🎓 <b>Рассылка экзаменов по группам</b>\n\n"
+                "Статус: <b>не загружено</b>\n"
+                "Нажмите «🔄 Обновить с сайта», чтобы распарсить расписание с "
+                "<code>voenmeh.ru/obrazovanie/exam/</code>."
+            ),
+            "has_exam_data": False,
+            "matched_count": 0,
+        }
+
+    groups = exam_data.get("groups") or {}
+    matched_count = 0
+    matched_groups: set[str] = set()
+    unique_cards: set[tuple[str, str, str]] = set()
+    if udm and hasattr(udm, "get_alive_students_with_group_theme_lang"):
+        students = await udm.get_alive_students_with_group_theme_lang()
+        for _, grp, theme, lang in students:
+            grp_up = str(grp or "").strip().upper()
+            if (groups.get(grp_up) or {}).get("exams"):
+                matched_count += 1
+                matched_groups.add(grp_up)
+                unique_cards.add((grp_up, theme or "standard", lang or "ru"))
+
+    updated_raw = str(exam_data.get("updated_at") or "")[:19].replace("T", " ")
+    text = (
+        "🎓 <b>Персональная рассылка экзаменов</b>\n\n"
+        f"• Групп в Excel: <b>{exam_data.get('total_groups', len(groups))}</b> "
+        f"(экзаменов: <b>{exam_data.get('total_exams', 0)}</b>)\n"
+        f"• Начало сессии по умолч.: <code>{html.escape(str(exam_data.get('default_session_start') or '—'))}</code>\n"
+        f"• Обновлено: <code>{html.escape(updated_raw or '—')}</code>\n"
+        f"• Получателей в боте: <b>{matched_count}</b> чел. "
+        f"(<b>{len(matched_groups)}</b> групп · <b>{len(unique_cards)}</b> уник. картинок под темы)\n\n"
+        "<i>Каждый студент получит картинку со своими экзаменами в его теме бота и кнопку «📤 Поделиться с группой».</i>"
+    )
+    return {
+        "exam_status_text": text,
+        "has_exam_data": matched_count > 0,
+        "matched_count": matched_count,
+    }
+
+
+async def on_exam_refresh(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    """Скачивает и парсит актуальное расписание экзаменов с сайта ВОЕНМЕХ."""
+    await callback.answer("⏳ Загружаю расписание экзаменов...")
+    redis_client = await _get_exam_redis(manager)
+    payload = await refresh_exam_schedule(redis_client)
+    tm = manager.middleware_data.get("manager")
+    if tm is not None:
+        tm._exam_schedule_cache = None
+    cb_msg: Any = callback.message
+    if not payload:
+        await cb_msg.answer("❌ Не удалось загрузить расписание экзаменов с сайта.")
+        return
+    await cb_msg.answer(
+        f"✅ Расписание экзаменов обновлено: <b>{payload.get('total_groups', 0)}</b> групп, "
+        f"<b>{payload.get('total_exams', 0)}</b> экзаменов.",
+        parse_mode="HTML",
+    )
+
+
+async def on_exam_test_self(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    """Отправляет админу тестовую карточку расписания экзаменов в его теме."""
+    redis_client = await _get_exam_redis(manager)
+    exam_data = await load_exam_schedule(redis_client)
+    if not exam_data:
+        await callback.answer("Сначала обновите расписание экзаменов", show_alert=True)
+        return
+    udm = cast(UserDataManager | None, manager.middleware_data.get("user_data_manager"))
+    admin_id = callback.from_user.id
+    preferred = await udm.get_user_group(admin_id) if udm else None
+    sample_group = _pick_exam_sample_group(exam_data, preferred)
+    if not sample_group:
+        await callback.answer("В кэше нет групп с экзаменами", show_alert=True)
+        return
+    admin_theme = (await udm.get_user_theme(admin_id)) if udm and hasattr(udm, "get_user_theme") else "standard"
+    admin_lang = (await udm.get_user_language(admin_id)) if udm and hasattr(udm, "get_user_language") else "ru"
+    lang = admin_lang or "ru"
+    markup_json = _markup_json(
+        {"text": i18n.get("btn_share_group", lang=lang), "url": build_exam_share_url(sample_group, lang=lang)}
+    )
+    send_exam_card_task.send(admin_id, sample_group, admin_theme or "standard", lang, True, markup_json)
+    await callback.answer(f"🧪 Тест для {sample_group} (тема: {admin_theme or 'standard'}) поставлен в очередь!")
+
+
+async def on_exam_confirm_send(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    """Запускает массовую персонализированную рассылку карточек экзаменов по группам и темам."""
+    redis_client = await _get_exam_redis(manager)
+    exam_data = await load_exam_schedule(redis_client)
+    udm = cast(UserDataManager | None, manager.middleware_data.get("user_data_manager"))
+    if not exam_data or not udm:
+        await callback.answer("Нет данных для рассылки", show_alert=True)
+        return
+
+    groups_map = exam_data.get("groups") or {}
+    students = await udm.get_alive_students_with_group_theme_lang()
+    recipients = sorted(
+        (
+            (uid, str(grp).strip().upper(), theme or "standard", lang or "ru")
+            for uid, grp, theme, lang in students
+            if (groups_map.get(str(grp or "").strip().upper()) or {}).get("exams")
+        ),
+        key=lambda item: (item[1], item[2], item[3]),
+    )
+    if not recipients:
+        await callback.answer("Нет подходящих получателей", show_alert=True)
+        return
+
+    bot = cast(Bot, manager.middleware_data.get("bot"))
+    admin_id = callback.from_user.id
+    track_event(
+        manager.middleware_data,
+        admin_id,
+        "domain",
+        "broadcast",
+        "broadcast_started",
+        {"target": "exams", "kind": "exam_card", "recipients": len(recipients)},
+    )
+    await callback.answer("🚀 Персональная рассылка карточек экзаменов запущена...")
+
+    async def _process_exam_broadcast() -> None:
+        sent_count = 0
+        markup_cache: dict[tuple[str, str], str | None] = {}
+        try:
+            for uid, grp_up, theme, lang in recipients:
+                markup_key = (grp_up, lang)
+                if markup_key not in markup_cache:
+                    markup_cache[markup_key] = _markup_json(
+                        {
+                            "text": i18n.get("btn_share_group", lang=lang),
+                            "url": build_exam_share_url(grp_up, lang=lang),
+                        }
+                    )
+                send_exam_card_task.send(uid, grp_up, theme, lang, True, markup_cache[markup_key])
+                TASKS_SENT_TO_QUEUE.labels(actor_name="send_exam_card_task").inc()
+                sent_count += 1
+                if sent_count % 50 == 0:
+                    await asyncio.sleep(0)
+            await bot.send_message(
+                admin_id,
+                f"✅ Персональная рассылка карточек экзаменов поставлена в очередь для <b>{sent_count}</b> студентов.",
+                parse_mode="HTML",
+            )
+        except Exception as exc:
+            logger.error("Exam broadcast error: %s", exc)
+            await bot.send_message(admin_id, f"❌ Ошибка рассылки экзаменов: {html.escape(str(exc))}")
+
+    _spawn_background_task(_process_exam_broadcast())
+    await manager.switch_to(Admin.menu)
+
+
 async def on_user_id_input(message: Message, widget: ManagedTextInput[str], manager: DialogManager, data: str) -> None:
     try:
         user_id = int(cast(str, message.text))
@@ -1753,8 +1934,37 @@ admin_dialog = Dialog(
         Button(Const("🧑‍🏫 Только преподавателям"), id="go_broadcast_teachers", on_click=on_broadcast_target_selected),
         Button(Const("👥 Групповым чатам (беседам)"), id="go_broadcast_groups", on_click=on_broadcast_target_selected),
         SwitchTo(Const("🎯 Сегментированная"), id="go_segment", state=Admin.segment_menu),
+        SwitchTo(Const("🎓 Рассылка экзаменов (по группам)"), id="go_exam_broadcast", state=Admin.exam_broadcast_menu),
         SwitchTo(Const("◀️ Назад к разделам"), id="back_sections_broadcasts", state=Admin.menu),
         state=Admin.broadcast_menu,
+    ),
+    Window(
+        Format("{exam_status_text}"),
+        Button(Const("🔄 Обновить с сайта"), id="exam_refresh_btn", on_click=on_exam_refresh),
+        Button(Const("🧪 Тест себе"), id="exam_test_btn", on_click=on_exam_test_self, when="has_exam_data"),
+        SwitchTo(
+            Const("🚀 Отправить всем группам"),
+            id="exam_go_confirm",
+            state=Admin.exam_broadcast_confirm,
+            when="has_exam_data",
+        ),
+        SwitchTo(Const("◀️ Назад"), id="exam_back_broadcasts", state=Admin.broadcast_menu),
+        getter=get_exam_broadcast_data,
+        state=Admin.exam_broadcast_menu,
+        parse_mode="HTML",
+    ),
+    Window(
+        Format(
+            "⚠️ <b>Подтверждение рассылки экзаменов</b>\n\n"
+            "Каждому из <b>{matched_count}</b> студентов уйдёт персональное расписание его группы "
+            "с кнопкой «📤 Поделиться с группой».\n\n"
+            "Запустить рассылку?"
+        ),
+        Button(Const("✅ Подтвердить отправку"), id="exam_confirm_send_btn", on_click=on_exam_confirm_send),
+        SwitchTo(Const("◀️ Отмена"), id="exam_cancel_confirm", state=Admin.exam_broadcast_menu),
+        getter=get_exam_broadcast_data,
+        state=Admin.exam_broadcast_confirm,
+        parse_mode="HTML",
     ),
     # Раздел: Диагностика
     Window(

@@ -675,6 +675,209 @@ def send_media_group_task(
     )
 
 
+async def _ensure_exam_card_file(
+    group: str,
+    entry: Dict[str, Any],
+    safe_theme: str,
+    safe_lang: str,
+    cache_key: str,
+) -> Path | None:
+    """Рендерит и сжимает карточку экзаменов (при отсутствии готового файла в кэше)."""
+    import uuid
+
+    from bot.utils.image_compression import get_telegram_safe_image_path
+    from core.image_cache_manager import sanitize_cache_key
+    from core.image_generator import generate_exam_schedule_image
+
+    gen_dir = (MEDIA_PATH / "generated").resolve()
+    gen_dir.mkdir(parents=True, exist_ok=True)
+    safe_key = sanitize_cache_key(cache_key)
+    raw_path = (gen_dir / f"{safe_key}.png").resolve()
+    if not raw_path.exists() or raw_path.stat().st_size == 0:
+        tmp_path = (gen_dir / f"{safe_key}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp.png").resolve()
+        try:
+            ok = await generate_exam_schedule_image(
+                group=group,
+                group_entry=entry,
+                output_path=str(tmp_path),
+                user_theme=safe_theme,
+                lang=safe_lang,
+            )
+            if ok and tmp_path.exists() and tmp_path.stat().st_size > 0:
+                os.replace(tmp_path, raw_path)
+            else:
+                return None
+        finally:
+            tmp_path.unlink(missing_ok=True)
+    return Path(get_telegram_safe_image_path(str(raw_path)))
+
+
+async def _deliver_exam_photo(
+    bot: Bot,
+    user_id: int,
+    photo: str | FSInputFile,
+    photo_kwargs: Dict[str, Any],
+    followup_text: str,
+    markup: InlineKeyboardMarkup | None,
+) -> tuple[str, Any]:
+    """Отправляет фото расписания экзаменов с обработкой лимитов и блокировок Telegram."""
+    try:
+        async with rate_limiter:
+            msg = await bot.send_photo(user_id, photo, **photo_kwargs)
+            if followup_text:
+                await bot.send_message(
+                    user_id,
+                    followup_text,
+                    parse_mode="HTML",
+                    disable_web_page_preview=True,
+                    reply_markup=markup,
+                )
+        return "ok", msg
+    except TelegramForbiddenError:
+        await _mark_user_as_blocked(user_id)
+        return "blocked", None
+    except TelegramBadRequest as exc:
+        err_low = str(exc).lower()
+        if "bot was blocked by the user" in err_low or "chat not found" in err_low:
+            await _mark_user_as_blocked(user_id)
+            return "blocked", None
+        return "bad_request", exc
+    except RetryAfter:
+        raise RateLimitExceeded("telegram retry after")
+    except Exception as exc:
+        if isinstance(exc, (asyncio.TimeoutError, TimeoutError)) or "timeout" in str(exc).lower():
+            log.error(f"Read Timeout sending exam card to {user_id}. Skipping retry.")
+            return "timeout", None
+        raise
+
+
+async def _send_exam_card(
+    user_id: int,
+    group: str,
+    user_theme: str = "standard",
+    lang: str = "ru",
+    for_broadcast: bool = True,
+    reply_markup_json: str | None = None,
+) -> None:
+    """Отправляет персональную карточку экзаменов в теме пользователя (с Redis кэшем file_id)."""
+    import html as html_lib
+    import re
+
+    from core.bot_identity import is_shareable_group
+    from core.exam_schedule import build_exam_share_url, compute_exams_hash, format_group_exam_schedule, load_exam_schedule
+    from core.i18n import i18n
+    from core.image_cache_manager import sanitize_group_key
+    from core.themes import get_theme_meta
+
+    r = get_redis_client(decode_responses=True)
+    try:
+        exam_data = await load_exam_schedule(r)
+        group_up = str(group or "").strip().upper()
+        entry = ((exam_data or {}).get("groups") or {}).get(group_up)
+        if not entry or not entry.get("exams"):
+            log.info(f"No exams found for group {group_up}, skipping exam card for {user_id}")
+            return
+
+        safe_lang = lang if lang in ("ru", "en", "zh") else "ru"
+        safe_theme = get_theme_meta(user_theme).id
+        caption = format_group_exam_schedule(group_up, entry, lang=safe_lang, for_broadcast=for_broadcast)
+
+        markup: InlineKeyboardMarkup | None = None
+        if reply_markup_json:
+            markup = InlineKeyboardMarkup.model_validate_json(reply_markup_json)
+        elif is_shareable_group(group_up):
+            markup = InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text=i18n.get("btn_share_group", lang=safe_lang),
+                            url=build_exam_share_url(group_up, lang=safe_lang),
+                        )
+                    ]
+                ]
+            )
+        markup_dump = markup.model_dump_json() if markup else None
+
+        plain_len = len(html_lib.unescape(re.sub(r"<[^>]+>", "", caption)))
+        photo_caption = caption if plain_len <= 1024 else None
+        followup_text = "" if photo_caption else caption
+
+        photo_kwargs: Dict[str, Any] = {}
+        if photo_caption:
+            photo_kwargs["caption"] = photo_caption
+            photo_kwargs["parse_mode"] = "HTML"
+        if markup and not followup_text:
+            photo_kwargs["reply_markup"] = markup
+
+        exams_hash = compute_exams_hash(entry)
+        cache_key = f"EXAMS_{sanitize_group_key(group_up)}_{safe_theme}_{safe_lang}_{exams_hash}"
+        file_id_key = f"exam_card_file_id:{cache_key}"
+
+        bot = await get_worker_bot()
+        try:
+            cached_file_id = await r.get(file_id_key)
+        except Exception:
+            cached_file_id = None
+
+        if cached_file_id:
+            status, _ = await _deliver_exam_photo(bot, user_id, str(cached_file_id), photo_kwargs, followup_text, markup)
+            if status in {"ok", "blocked", "timeout"}:
+                return
+            try:
+                await r.delete(file_id_key)
+            except Exception:
+                pass
+
+        try:
+            send_path = await _ensure_exam_card_file(group_up, entry, safe_theme, safe_lang, cache_key)
+        except Exception as exc:
+            log.warning(f"Exam card generation error for {group_up}: {exc}")
+            send_path = None
+
+        if send_path is None:
+            await _send_message(user_id, caption, reply_markup_json=markup_dump)
+            return
+
+        status, msg = await _deliver_exam_photo(bot, user_id, FSInputFile(send_path), photo_kwargs, followup_text, markup)
+        if status == "bad_request":
+            raise msg
+        if status == "ok":
+            photos = getattr(msg, "photo", None) or []
+            if photos:
+                try:
+                    await r.set(file_id_key, photos[-1].file_id, ex=14 * 86400)
+                except Exception:
+                    pass
+    finally:
+        try:
+            aclose = getattr(r, "aclose", None)
+            if aclose and asyncio.iscoroutinefunction(aclose):
+                await aclose()
+        except Exception:
+            pass
+
+
+@dramatiq.actor(queue_name="high_priority", max_retries=5, min_backoff=1000, time_limit=300000)
+def send_exam_card_task(
+    user_id: int,
+    group: str,
+    user_theme: str = "standard",
+    lang: str = "ru",
+    for_broadcast: bool = True,
+    reply_markup_json: str | None = None,
+) -> None:
+    run_async(
+        _send_exam_card(
+            user_id,
+            group,
+            user_theme=user_theme,
+            lang=lang,
+            for_broadcast=for_broadcast,
+            reply_markup_json=reply_markup_json,
+        )
+    )
+
+
 @dramatiq.actor(
     queue_name="medium_priority", max_retries=5, min_backoff=1000, time_limit=600000
 )  # 10 мин (больше на случай задержек сети)

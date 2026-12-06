@@ -61,6 +61,8 @@ class Admin(StatesGroup):
     analytics = State()
     broadcast = State()
     broadcast_menu = State()
+    exam_broadcast_menu = State()
+    exam_broadcast_confirm = State()
     diagnostics_menu = State()
     cache_menu = State()
     enter_user_id = State()

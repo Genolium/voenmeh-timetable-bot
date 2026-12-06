@@ -20,6 +20,14 @@
 
     @font-face {
       font-family: 'Segoe UI';
+      src: url('{{ assets_base }}/fonts/SegoeUI-SemiBold.ttf') format('truetype');
+      font-weight: 600;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    @font-face {
+      font-family: 'Segoe UI';
       src: url('{{ assets_base }}/fonts/SegoeUI-Bold.ttf') format('truetype');
       font-weight: 700;
       font-style: normal;
@@ -2020,21 +2028,200 @@
         align-self: flex-end;
         font-size: 2.8rem;
       }}
+
+    /* === EXAM SESSION MODE (body.mode-exams) === */
+    body.mode-exams .schedule-header h1 {
+      font-family: {{ font_family_header | safe }};
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+
+    body.mode-exams .badge-time {
+      font-family: 'Saira', sans-serif;
+      font-weight: 700;
+      padding: 0 2.8rem 0.15rem;
+    }
+
+    body.mode-exams .badge-text {
+      font-family: {{ font_family_body | safe }};
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    body.mode-exams .day-card.exam-card,
+    body.mode-exams .day-card.exam-summary-card {
+      justify-content: space-between;
+      min-height: 46rem;
+    }
+
+    body.mode-exams.exam-grid-compact .day-card.exam-card,
+    body.mode-exams.exam-grid-compact .day-card.exam-summary-card {
+      min-height: 54rem;
+    }
+
+    body.mode-exams .day-header {
+      margin-bottom: 2.6rem;
+    }
+
+    body.mode-exams .exam-date-group {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      min-width: 0;
+    }
+
+    body.mode-exams .day-title {
+      display: inline-block;
+      font-weight: 700;
+      font-size: 6.0rem;
+      letter-spacing: -0.01em;
+    }
+
+    body.mode-exams .exam-weekday {
+      font-size: 2.8rem;
+      font-weight: 400;
+      color: var(--card-text-light);
+      opacity: 0.88;
+      margin-top: 0.7rem;
+      line-height: 1.15;
+    }
+
+    body.mode-exams .exam-subject {
+      font-weight: 600;
+      font-size: 4.3rem;
+      line-height: 1.24;
+      letter-spacing: 0.005em;
+      color: var(--card-text-main);
+      margin: auto 0;
+      padding: 1.4rem 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    body.mode-exams .exam-meta {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 3rem;
+      border-top: 1px solid var(--row-divider, rgba(128, 128, 128, 0.22));
+      padding-top: 2.2rem;
+      margin-top: 2rem;
+    }
+
+    body.mode-exams .exam-teacher {
+      font-size: 3.0rem;
+      font-weight: 400;
+      color: var(--card-text-light);
+      line-height: 1.25;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    body.mode-exams .exam-room {
+      font-size: 3.5rem;
+      font-weight: 600;
+      color: var(--card-text-accent);
+      white-space: nowrap;
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+    }
+
+    body.mode-exams .exam-summary-eyebrow {
+      font-size: 2.5rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--card-text-light);
+      opacity: 0.88;
+    }
+
+    body.mode-exams .exam-summary-main {
+      margin: auto 0;
+      padding: 1.6rem 0;
+    }
+
+    body.mode-exams .exam-summary-count {
+      font-family: {{ font_family_header | safe }};
+      font-size: 7.0rem;
+      font-weight: 700;
+      line-height: 1.08;
+      letter-spacing: -0.015em;
+      color: var(--card-day-title);
+    }
+
+    body.mode-exams .exam-summary-period {
+      font-size: 3.2rem;
+      font-weight: 400;
+      color: var(--card-text-main);
+      margin-top: 1.4rem;
+      opacity: 0.92;
+    }
+
+    body.mode-exams.theme-blueprint .exam-room,
+    body.mode-exams.theme-cyberpunk .exam-room,
+    body.mode-exams.theme-matrix .exam-room {
+      font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+    }
   </style>
 </head>
 
-<body class="theme-{{ user_theme or 'standard' }} week-{{ week_slug }}">
+<body class="theme-{{ user_theme or 'standard' }} week-{{ week_slug }}{% if is_exam_mode %} mode-exams{% if exam_compact_grid %} exam-grid-compact{% endif %}{% endif %}">
   <div class="content-wrapper">
     <header class="schedule-header">
+      {% if is_exam_mode %}
+      <div>
+        <h1>{{ exam_header_title }}</h1>
+        <p>{{ exam_session_subtitle }}: <span class="group-name">{{ group }}</span></p>
+      </div>
+      {% else %}
       <div>
         <h1>{{ i18n_schedule_title }}</h1>
         <p>{{ i18n_week_type }}: <span class="group-name">{{ group }}</span></p>
       </div>
+      {% endif %}
       <div class="bot-credit">
         <p>{{ i18n_credits }} <span class="group-name">@bstu_timetable_bot</span></p>
       </div>
     </header>
     <section class="days-grid">
+      {% if is_exam_mode %}
+      {% for ex in exams %}
+      <article class="day-card exam-card">
+        <div class="day-header">
+          <div class="exam-date-group">
+            <h2 class="day-title">{{ ex.date_human }}</h2>
+            <div class="exam-weekday">{{ ex.weekday }}</div>
+          </div>
+          <div class="badge-first-lesson">
+            <div class="badge-time">{{ ex.time_label }}</div>
+            <div class="badge-text">{{ ex.shift_label }}</div>
+          </div>
+        </div>
+        <div class="exam-subject">{{ ex.subject }}</div>
+        <div class="exam-meta">
+          <div class="exam-teacher">{{ ex.teacher or '' }}</div>
+          <div class="exam-room">{% if ex.room %}ауд. {{ ex.room }}{% endif %}</div>
+        </div>
+      </article>
+      {% endfor %}
+      {% if exam_show_summary %}
+      <article class="day-card exam-summary-card">
+        <div class="exam-summary-eyebrow">{{ exam_eyebrow }}</div>
+        <div class="exam-summary-main">
+          <div class="exam-summary-count">{{ exam_summary_count_label }}</div>
+          {% if exam_session_period_label %}
+          <div class="exam-summary-period">{{ exam_session_period_label }}</div>
+          {% endif %}
+        </div>
+        <div class="exam-meta">
+          <div class="exam-teacher">{{ exam_good_luck }}</div>
+          <div class="exam-room">voenmeh.ru</div>
+        </div>
+      </article>
+      {% endif %}
+      {% else %}
       {% for day in schedule_days %}
       <article class="day-card">
         <div class="day-header">
@@ -2064,6 +2251,7 @@
         {% endif %}
       </article>
       {% endfor %}
+      {% endif %}
     </section>
   </div>
   <script>
