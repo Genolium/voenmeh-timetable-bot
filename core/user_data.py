@@ -673,6 +673,21 @@ class UserDataManager:
             result = await session.execute(stmt)
             return [(row.user_id, row.group, row.language or "ru") for row in result.fetchall()]
 
+    async def get_alive_students_with_group_theme_lang(self) -> List[Tuple[int, str, str, str]]:
+        """Все незаблокированные студенты с группой: (user_id, group, theme, language)."""
+        async with self.async_session_maker() as session:
+            stmt = select(User.user_id, User.group, User.theme, User.language).where(
+                or_(User.user_type != "teacher", User.user_type.is_(None)),
+                User.is_blocked.is_(False),
+                User.group.isnot(None),
+            )
+            result = await session.execute(stmt)
+            return [
+                (row.user_id, row.group, row.theme or "standard", row.language or "ru")
+                for row in result.fetchall()
+                if row.group and row.group.strip()
+            ]
+
     async def get_students_with_groups(self) -> List[Tuple[int, Optional[str]]]:
         """Получает только студентов с группами (без преподавателей)."""
         async with self.async_session_maker() as session:

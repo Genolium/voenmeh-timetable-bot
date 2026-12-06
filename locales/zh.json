@@ -400,5 +400,14 @@
     "share_group_message": "📤 <b>分享 {group} 班级课表</b>\n\n点击下方按钮将链接发送到班级群，同学们可一键打开课表：\n<code>{link}</code>",
     "invited_group_title": "🎓 <b>{group} 班级课表</b>\n\n您通过班级邀请链接打开了机器人。确认即可立即查看课表并接收上课提醒：",
     "btn_confirm_invited_group": "✅ 是的，我的班级是 {group}",
-    "btn_choose_other_group": "🔍 选择其他班级"
+    "btn_choose_other_group": "🔍 选择其他班级",
+    "btn_exams": "🎓 考试安排",
+    "share_exam_invite_text": "{group} 班级的考试安排已在机器人上线 👇 一键打开查看，无需翻找 Excel",
+    "session_no_exams_today": "🎓 当前处于考试周 — 今天没有考试。\n点击「🎓 考试安排」查看全部考试日期。",
+    "exams_not_found_group": "ℹ️ 暂未找到 {group} 的考试安排。\n可手动查看：https://voenmeh.ru/obrazovanie/exam/",
+    "exams_generating_notice": "🎨 正在生成您的主题考试安排卡片...",
+    "image_exams_header": "考试安排",
+    "image_exams_session": "冬季学期",
+    "image_exams_eyebrow": "2026/27 冬季学期",
+    "image_exams_good_luck": "祝考试顺利！"
 }

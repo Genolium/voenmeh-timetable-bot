@@ -37,6 +37,7 @@ from core.config import (
 )
 from core.db.backups import compress_file_gzip, create_db_backup
 from core.event_tracker import cleanup_old_events
+from core.exam_schedule import refresh_exam_schedule
 from core.i18n import i18n
 from core.image_cache_manager import ImageCacheManager
 from core.manager import TimetableManager, refresh_schedule_cache_ttl
@@ -256,6 +257,8 @@ async def evening_broadcast(user_data_manager: UserDataManager, timetable_manage
                 user_data_manager, timetable_manager, user_id, group_name, schedule_info
             )
             lessons = list((schedule_info or {}).get("lessons") or [])
+            if schedule_info and schedule_info.get("is_session_period") and not lessons:
+                continue
             has_lessons = bool(schedule_info and not schedule_info.get("error") and lessons)
 
             user_forecast = await _fetch_window_weather(weather_api, tomorrow, lessons, lang or "ru", weather_cache)
@@ -332,6 +335,8 @@ async def morning_summary_broadcast(user_data_manager: UserDataManager, timetabl
                 user_data_manager, timetable_manager, user_id, group_name, schedule_info
             )
             lessons = list((schedule_info or {}).get("lessons") or [])
+            if schedule_info and schedule_info.get("is_session_period") and not lessons:
+                continue
             user_forecast = await _fetch_window_weather(weather_api, today, lessons, lang or "ru", weather_cache)
             intro_text = generate_morning_intro(
                 user_forecast,
@@ -1012,6 +1017,16 @@ async def cleanup_old_user_events(user_data_manager: UserDataManager, retention_
     return await cleanup_old_events(user_data_manager.async_session_maker, retention_days=retention_days)
 
 
+async def update_exam_schedule_job(redis_client: Redis) -> None:
+    """Периодически обновляет расписание экзаменов с сайта ВОЕНМЕХ."""
+    try:
+        payload = await refresh_exam_schedule(redis_client)
+        if payload:
+            logger.info("Обновлено расписание экзаменов: %s групп", payload.get("total_groups", 0))
+    except Exception as exc:
+        logger.warning("Ошибка обновления расписания экзаменов: %s", exc)
+
+
 def setup_scheduler(
     bot: Bot,
     manager: TimetableManager,
@@ -1080,5 +1095,7 @@ def setup_scheduler(
     scheduler.add_job(cleanup_image_cache, "cron", hour="*/6", minute=5, args=[redis_client])
     # Ежедневная очистка сырых продуктовых событий старше 180 дней.
     scheduler.add_job(cleanup_old_user_events, "cron", hour=4, minute=15, args=[user_data_manager])
+    # Обновление расписания экзаменов с сайта ВОЕНМЕХ.
+    scheduler.add_job(update_exam_schedule_job, "cron", hour="*/6", minute=15, args=[redis_client])
 
     return scheduler
