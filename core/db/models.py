@@ -39,6 +39,9 @@ class User(Base):
     is_blocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="f", nullable=False)
     blocked_date: Mapped[datetime | None] = mapped_column(TIMESTAMP, nullable=True)
 
+    # Источник привлечения (UTM / deep-link payload из /start <source>, first-touch)
+    acq_source: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
     # Индексы для оптимизации частых запросов
     __table_args__ = (
         Index("idx_user_group", "group"),  # Для поиска по группам
@@ -60,6 +63,7 @@ class User(Base):
             "lesson_reminders",
         ),  # Для рассылок активным пользователям
         Index("idx_user_theme", "theme"),  # Для поиска по теме
+        Index("idx_user_acq_source", "acq_source"),  # Для аналитики источников привлечения
     )
 
 
@@ -219,4 +223,29 @@ class GroupChat(Base):
     __table_args__ = (
         Index("idx_group_chats_active", "is_active", "target_group"),
         Index("idx_group_chats_notify", "is_active", "morning_summary", "evening_notify", "lesson_reminders"),
+    )
+
+
+class UserEvent(Base):
+    """Событийная аналитика действий пользователей (продуктовые метрики, воронки, фичи)."""
+
+    __tablename__ = "user_events"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)  # command, button, text, inline, domain, error
+    feature: Mapped[str] = mapped_column(String(64), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    meta_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("idx_user_events_created_at", "created_at"),
+        Index("idx_user_events_user_created", "user_id", "created_at"),
+        Index("idx_user_events_feature_created", "feature", "created_at"),
+        Index("idx_user_events_type_action_created", "event_type", "action", "created_at"),
     )

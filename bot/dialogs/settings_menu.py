@@ -7,6 +7,7 @@ from aiogram_dialog.widgets.media import StaticMedia
 from aiogram_dialog.widgets.text import Format, Jinja
 
 from core.config import THEMES_SHOWCASE_IMAGE_PATH, get_theme_showcase_path, news_channel_url
+from core.event_tracker import track_event
 from core.i18n import i18n
 from core.themes import (
     DEFAULT_THEME,
@@ -225,6 +226,7 @@ async def on_theme_button_click(callback: CallbackQuery, button: Button, manager
     from core.config import SUBSCRIPTION_CHANNEL
 
     if not await _is_theme_subscribed(user_id, manager):
+        track_event(manager.middleware_data, user_id, "domain", "sub_gate", "sub_gate_shown", {"gate": "theme"})
         await manager.switch_to(SettingsMenu.theme_subscription_gate)
         try:
             kb = InlineKeyboardMarkup(
@@ -252,12 +254,14 @@ async def on_check_theme_subscription(callback: CallbackQuery, button: Button, m
     """Кнопка «Проверить подписку» в окне гейта."""
     user_id = callback.from_user.id
     if await _is_theme_subscribed(user_id, manager):
+        track_event(manager.middleware_data, user_id, "domain", "sub_gate", "sub_gate_passed", {"gate": "theme"})
         await manager.switch_to(SettingsMenu.choose_theme)
         try:
             await callback.answer("✅ Подписка подтверждена!")
         except Exception:
             pass
     else:
+        track_event(manager.middleware_data, user_id, "domain", "sub_gate", "sub_gate_failed", {"gate": "theme"})
         try:
             await callback.answer("❌ Подписка не найдена. Подпишитесь и попробуйте снова.", show_alert=True)
         except Exception:
@@ -279,6 +283,14 @@ async def on_theme_selected(callback: CallbackQuery, widget: Select, manager: Di
             except Exception:
                 pass
             await user_data_manager.set_user_theme(user_id, item_id)
+            track_event(
+                manager.middleware_data,
+                user_id,
+                "domain",
+                "themes",
+                "theme_selected",
+                {"to": item_id, "category": str(manager.dialog_data.get("theme_category") or "")},
+            )
             await callback.answer("Тема обновлена ✅")
         else:
             await callback.answer("Не удалось сохранить тему", show_alert=True)
@@ -292,7 +304,16 @@ async def on_theme_selected(callback: CallbackQuery, widget: Select, manager: Di
 
 async def on_theme_category_selected(callback: CallbackQuery, widget: Select, manager: DialogManager, item_id: str) -> None:
     """Переключает активную категорию тем в окне выбора."""
-    manager.dialog_data["theme_category"] = normalize_theme_category(item_id)
+    category = normalize_theme_category(item_id)
+    manager.dialog_data["theme_category"] = category
+    track_event(
+        manager.middleware_data,
+        callback.from_user.id,
+        "domain",
+        "themes",
+        "theme_category_opened",
+        {"category": category},
+    )
     try:
         await callback.answer()
     except Exception:

@@ -13,6 +13,7 @@ from bot.middlewares.event_utils import (
     extract_message,
     extract_text,
 )
+from core.event_tracker import EventTracker, classify_widget_feature, extract_widget_id
 from core.metrics import (
     ACTIVE_SESSIONS,
     BOT_COMMANDS,
@@ -27,17 +28,39 @@ from core.time_utils import now_msk_naive
 
 logger = logging.getLogger(__name__)
 _WEEKDAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_KNOWN_COMMANDS = {
+    "start",
+    "help",
+    "about",
+    "feedback",
+    "admin",
+    "override",
+    "group",
+    "settings",
+    "find",
+    "today",
+    "tomorrow",
+    "week",
+}
 
 
 class ActivityLoggingMiddleware(BaseMiddleware):
     """
-    Middleware для логирования всех действий пользователей в Loki и обновления метрик.
+    Middleware для логирования всех действий пользователей, обновления Prometheus-метрик
+    и неблокирующей записи продуктовых событий в PostgreSQL (user_events).
     """
 
-    def __init__(self):
-        self.last_user_actions = {}  # Для отслеживания интервалов между действиями
+    def __init__(self, event_tracker: EventTracker | None = None) -> None:
+        self.event_tracker = event_tracker
+        self.last_user_actions: dict[str, float] = {}  # Для отслеживания интервалов между действиями
         self.active_sessions: dict[str, float] = {}
         self._last_session_cleanup: float = 0.0
+
+    @staticmethod
+    def _is_callback_update(event: TelegramObject, event_type: str, callback_data: str | None) -> bool:
+        if callback_data is None or str(callback_data).startswith("<MagicMock"):
+            return False
+        return event_type == "CallbackQuery" or getattr(event, "callback_query", None) is not None
 
     async def __call__(
         self,
@@ -45,58 +68,44 @@ class ActivityLoggingMiddleware(BaseMiddleware):
         event: TelegramObject,
         data: Dict[str, Any],
     ) -> Any:
+        if self.event_tracker is not None:
+            data["event_tracker"] = self.event_tracker
+
         # Получаем информацию о пользователе (outer middleware получает Update)
         from_user = extract_from_user(event)
         user_id = "unknown"
+        user_id_int: int | None = None
         username = "unknown"
         user_type = "unknown"
         user_group = "unknown"
 
         if from_user is not None and getattr(from_user, "id", None):
-            user_id = str(from_user.id)
+            raw_uid = from_user.id
+            user_id = str(raw_uid)
+            if isinstance(raw_uid, int):
+                user_id_int = raw_uid
             username = getattr(from_user, "username", "unknown")
 
         # Получаем тип пользователя из данных (если доступно)
-        # В UserDataMiddleware данные пользователя уже должны быть в middleware_data
         if "user_info" in data:
             user_info = data["user_info"]
             user_type = getattr(user_info, "user_type", "student")
             user_group = getattr(user_info, "group", "unknown")
-        else:
-            # Fallback: используем значения по умолчанию, данные будут получены позже
-            user_type = "unknown"
-            user_group = "unknown"
 
-        # Определяем тип события и действие
+        # Определяем тип события и действие (приоритет: CallbackQuery -> InlineQuery -> Message)
         event_type = extract_event_type(event)
         text_value = extract_text(event)
         callback_data = extract_callback_data(event)
         action = "unknown"
+        event_kind = "unknown"
+        event_action_name = "unknown"
+        event_meta: dict[str, Any] | None = None
 
-        if text_value and not str(text_value).startswith("<MagicMock"):
-            if str(text_value).startswith("/"):
-                action = "command"
-                raw_cmd = str(text_value)[1:].split()[0].split("@")[0].lower()[:32] if str(text_value)[1:].strip() else ""
-                known_commands = {
-                    "start",
-                    "help",
-                    "about",
-                    "feedback",
-                    "admin",
-                    "override",
-                    "group",
-                    "settings",
-                    "find",
-                    "today",
-                    "tomorrow",
-                    "week",
-                }
-                safe_cmd = raw_cmd if raw_cmd in known_commands else "other"
-                BOT_COMMANDS.labels(command=safe_cmd, user_type=user_type).inc()
-            else:
-                action = "text_message"
-        elif callback_data is not None and not str(callback_data).startswith("<MagicMock"):
+        if self._is_callback_update(event, event_type, callback_data):
             action = "button_click"
+            event_kind = "button"
+            widget_id = extract_widget_id(callback_data or "")
+            event_action_name = widget_id
             dialog_name = "unknown"
             state = "unknown"
             if "dialog_manager" in data:
@@ -110,8 +119,25 @@ class ActivityLoggingMiddleware(BaseMiddleware):
                         state = str(getattr(ctx, "state", "unknown"))
                     except Exception:
                         state = "unknown"
-
                 DIALOG_USAGE.labels(dialog_name=dialog_name, state=state, user_type=user_type).inc()
+            if state != "unknown":
+                event_meta = {"state": state}
+        elif event_type == "InlineQuery":
+            action = "inline_query"
+            event_kind = "inline"
+            event_action_name = "inline_query"
+        elif text_value and not str(text_value).startswith("<MagicMock"):
+            if str(text_value).startswith("/"):
+                action = "command"
+                event_kind = "command"
+                raw_cmd = str(text_value)[1:].split()[0].split("@")[0].lower()[:32] if str(text_value)[1:].strip() else ""
+                safe_cmd = raw_cmd if raw_cmd in _KNOWN_COMMANDS else "other"
+                event_action_name = f"/{safe_cmd}"
+                BOT_COMMANDS.labels(command=safe_cmd, user_type=user_type).inc()
+            else:
+                action = "text_message"
+                event_kind = "text"
+                event_action_name = "text_message"
 
         # Определяем функцию/фичу, которую использует пользователь
         feature = self._determine_feature(event, data)
@@ -121,7 +147,7 @@ class ActivityLoggingMiddleware(BaseMiddleware):
         hour_of_day = str(now.hour)
         day_of_week = _WEEKDAY_NAMES[now.weekday()]
 
-        # Обновляем метрики
+        # Обновляем Prometheus-метрики
         self._update_metrics(
             action,
             feature,
@@ -133,7 +159,18 @@ class ActivityLoggingMiddleware(BaseMiddleware):
             event_type,
         )
 
-        # Логируем действие для Loki с структурированными данными
+        # Неблокирующая запись продуктового события в Postgres-буфер
+        if self.event_tracker is not None and user_id_int is not None and event_kind != "unknown":
+            self.event_tracker.record(
+                user_id=user_id_int,
+                event_type=event_kind,
+                feature=feature,
+                action=event_action_name,
+                meta=event_meta,
+                created_at=now,
+            )
+
+        # Логируем действие для Loki со структурированными данными
         log_data = {
             "timestamp": now.isoformat(),
             "user_id": user_id,
@@ -145,8 +182,8 @@ class ActivityLoggingMiddleware(BaseMiddleware):
             "event_type": event_type,
             "hour_of_day": hour_of_day,
             "day_of_week": day_of_week,
-            "message_text": extract_text(event),
-            "callback_data": extract_callback_data(event),
+            "message_text": text_value,
+            "callback_data": callback_data,
             "chat_id": (
                 str(getattr(getattr(extract_message(event), "chat", None), "id", None))
                 if extract_message(event) is not None
@@ -154,11 +191,10 @@ class ActivityLoggingMiddleware(BaseMiddleware):
             ),
         }
 
-        # Логируем в формате JSON для лучшей читаемости в Loki
         logger.info(
             "User activity",
             extra={
-                "json": json.dumps(log_data, default=str),  # default=str для обработки несериализуемых объектов
+                "json": json.dumps(log_data, default=str),
                 "user_id": user_id,
                 "action": action,
                 "feature": feature,
@@ -176,7 +212,14 @@ class ActivityLoggingMiddleware(BaseMiddleware):
         try:
             return await handler(event, data)
         except Exception as e:
-            # Логируем ошибки
+            if self.event_tracker is not None and user_id_int is not None:
+                self.event_tracker.record(
+                    user_id=user_id_int,
+                    event_type="error",
+                    feature=feature,
+                    action=type(e).__name__[:64],
+                    meta={"action": event_action_name},
+                )
             logger.error(
                 "Error in handler",
                 extra={"user_id": user_id, "action": action, "error": str(e)},
@@ -185,57 +228,36 @@ class ActivityLoggingMiddleware(BaseMiddleware):
 
     def _determine_feature(self, event: TelegramObject, data: Dict[str, Any]) -> str:
         """Определяет, какую функцию/фичу использует пользователь."""
+        event_type = extract_event_type(event)
+        callback_data = extract_callback_data(event)
+
+        if self._is_callback_update(event, event_type, callback_data):
+            widget_id = extract_widget_id(callback_data or "")
+            return classify_widget_feature(widget_id)
+
+        if event_type == "InlineQuery":
+            return "inline_search"
 
         text_value = extract_text(event)
         if text_value and not str(text_value).startswith("<MagicMock"):
             text = str(text_value).lower()
-
-            # Команды
             if text.startswith("/"):
                 if "start" in text:
-                    return "registration"
-                elif "help" in text or "помощь" in text:
-                    return "help"
-                elif "admin" in text:
+                    return "onboarding"
+                if "help" in text or "about" in text or "помощь" in text:
+                    return "about"
+                if "admin" in text or "override" in text:
                     return "admin_panel"
-                elif "feedback" in text or "фидбек" in text or "отзыв" in text:
+                if "feedback" in text or "фидбек" in text or "отзыв" in text:
                     return "feedback"
-                elif "find" in text or "поиск" in text:
+                if "find" in text or "поиск" in text:
                     return "search"
-                elif "settings" in text or "настройки" in text:
+                if "settings" in text or "настройки" in text:
                     return "settings"
-                else:
-                    return "other_commands"
+                return "other"
+            return "text_input"
 
-            # Текстовые сообщения
-            else:
-                return "text_input"
-
-        callback_data = extract_callback_data(event)
-        if callback_data is not None and not str(callback_data).startswith("<MagicMock"):
-            callback_data = str(callback_data)
-
-            # Определяем по callback_data или по диалогу
-            if "schedule" in callback_data.lower() or "расписани" in callback_data.lower() or "view" in callback_data.lower():
-                return "schedule_view"
-            elif "search" in callback_data.lower() or "поиск" in callback_data.lower() or "find" in callback_data.lower():
-                return "search"
-            elif (
-                "settings" in callback_data.lower()
-                or "настройк" in callback_data.lower()
-                or "setting" in callback_data.lower()
-            ):
-                return "settings"
-            elif "admin" in callback_data.lower():
-                return "admin_panel"
-            elif "feedback" in callback_data.lower() or "фидбек" in callback_data.lower():
-                return "feedback"
-            elif "back" in callback_data.lower() or "cancel" in callback_data.lower() or "menu" in callback_data.lower():
-                return "navigation"
-            else:
-                return "other_commands"
-
-        return "unknown"
+        return "other"
 
     def _update_metrics(
         self,
@@ -249,20 +271,15 @@ class ActivityLoggingMiddleware(BaseMiddleware):
         event_type: str,
     ) -> None:
         """Обновляет все связанные метрики."""
-
-        # Основные метрики действий
         USER_ACTIONS.labels(action=action, user_type=user_type, source=event_type).inc()
         FEATURE_POPULARITY.labels(feature_name=feature, user_type=user_type, day_of_week=day_of_week).inc()
 
-        # Метрики по времени
         USER_ACTIVITY_DAILY.labels(action_type=action, user_group=user_group, hour_of_day=hour_of_day).inc()
         USER_ACTIVITY_HOURLY.labels(action_type=action, hour_of_day=hour_of_day).inc()
 
-        # Если это новый пользователь (первые действия)
         if action == "command" and user_id not in self.last_user_actions:
             NEW_USERS_DAILY.labels(registration_source="bot_usage", user_type=user_type).inc()
 
-        # Активные сессии: O(1) на событие, периодическая очистка вместо полного обхода.
         now_ts = time.monotonic()
         self.active_sessions[user_id] = now_ts
         if len(self.active_sessions) > 1000 and (now_ts - self._last_session_cleanup) >= 60.0:

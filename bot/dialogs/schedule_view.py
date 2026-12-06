@@ -34,6 +34,7 @@ from core.config import (
     SUBSCRIPTION_CHANNEL,
     news_channel_url,
 )
+from core.event_tracker import track_event
 from core.i18n import i18n
 from core.ics_exporter import build_ics_filename, collect_target_weeks, generate_schedule_ics
 from core.image_cache_manager import ImageCacheManager
@@ -390,6 +391,7 @@ async def on_full_week_image_click(callback: CallbackQuery, button: Button, mana
         await track_feature_click(manager_obj.redis, "image_export")
     except Exception:
         pass
+    track_event(manager.middleware_data, user_id, "domain", "week_image", "week_image_sent")
 
     # Сохраняем user_id, запускаем генерацию и фиксируем состояние на Schedule.view
     ctx.dialog_data["user_id"] = user_id
@@ -906,6 +908,14 @@ async def on_export_ics_click(callback: CallbackQuery, button: Button, manager: 
     caption = i18n.get("ics_export_caption", lang=lang, target=html.escape(group))
     msg: Any = callback.message
     await msg.answer_document(document=doc, caption=caption, parse_mode="HTML")
+    track_event(
+        manager.middleware_data,
+        user_id,
+        "domain",
+        "export_ics",
+        "ics_exported",
+        {"target_type": "group" if is_group_target else "teacher"},
+    )
 
 
 async def on_help_click(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
@@ -1064,6 +1074,14 @@ async def on_toggle_hide_subject(callback: CallbackQuery, widget: Any, manager: 
         await callback.answer("Недоступно", show_alert=True)
         return
     hidden = await rules_mgr.toggle_hide_subject(user_id, group, subj)
+    track_event(
+        manager.middleware_data,
+        user_id,
+        "domain",
+        "lesson_rules",
+        "lesson_rule_toggled",
+        {"rule_type": "hide_subject", "hidden": hidden},
+    )
     await callback.answer(f"🚫 Скрыт: {subj}" if hidden else f"✅ Возвращён: {subj}")
 
 
@@ -1074,6 +1092,14 @@ async def on_reset_custom_rules(callback: CallbackQuery, button: Button, manager
     rules_mgr = _rules_manager_from(manager)
     if rules_mgr and user_id and group:
         deleted = await rules_mgr.clear_rules(user_id, group)
+        track_event(
+            manager.middleware_data,
+            user_id,
+            "domain",
+            "lesson_rules",
+            "lesson_rules_cleared",
+            {"deleted": deleted},
+        )
         await callback.answer(f"↺ Сброшено правил: {deleted}")
     else:
         await callback.answer()
@@ -1098,6 +1124,7 @@ async def on_custom_note_input(message: Message, message_input: MessageInput, ma
         await message.reply("❌ Не удалось сохранить заметку.")
         return
     await rules_mgr.add_note(user_id, group, matched, note_part)
+    track_event(manager.middleware_data, user_id, "domain", "lesson_rules", "lesson_rule_created", {"rule_type": "note"})
     await message.reply(f"✅ Заметка для <b>{html.escape(matched)}</b> сохранена.", parse_mode="HTML")
     await manager.switch_to(Schedule.customize)
 
@@ -1168,6 +1195,14 @@ async def on_custom_lesson_input(message: Message, message_input: MessageInput, 
         subject=subject,
         room=room,
         week_key=week_key,
+    )
+    track_event(
+        manager.middleware_data,
+        user_id,
+        "domain",
+        "lesson_rules",
+        "lesson_rule_created",
+        {"rule_type": "custom_lesson"},
     )
     await message.reply(
         f"✅ Пара <b>{html.escape(subject)}</b> добавлена ({day_name}, {start_raw}-{end_raw}).", parse_mode="HTML"

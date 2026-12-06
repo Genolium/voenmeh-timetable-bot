@@ -36,6 +36,7 @@ from core.config import (
     REDIS_SCHEDULE_HASH_KEY,
 )
 from core.db.backups import compress_file_gzip, create_db_backup
+from core.event_tracker import cleanup_old_events
 from core.i18n import i18n
 from core.image_cache_manager import ImageCacheManager
 from core.manager import TimetableManager, refresh_schedule_cache_ttl
@@ -1006,6 +1007,11 @@ async def handle_graduated_groups(
         logger.error(traceback.format_exc())
 
 
+async def cleanup_old_user_events(user_data_manager: UserDataManager, retention_days: int = 180) -> int:
+    """Ежедневная очистка старых записей user_events для удержания размера БД."""
+    return await cleanup_old_events(user_data_manager.async_session_maker, retention_days=retention_days)
+
+
 def setup_scheduler(
     bot: Bot,
     manager: TimetableManager,
@@ -1072,5 +1078,7 @@ def setup_scheduler(
 
     # Фоновый janitor кэша изображений: не блокирует горячую запись.
     scheduler.add_job(cleanup_image_cache, "cron", hour="*/6", minute=5, args=[redis_client])
+    # Ежедневная очистка сырых продуктовых событий старше 180 дней.
+    scheduler.add_job(cleanup_old_user_events, "cron", hour=4, minute=15, args=[user_data_manager])
 
     return scheduler

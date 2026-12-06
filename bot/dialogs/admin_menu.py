@@ -37,6 +37,7 @@ from bot.tasks import (
 from bot.text_formatters import generate_reminder_text
 from core.config import ADMIN_IDS, MOSCOW_TZ
 from core.db.backups import BackupError, create_db_backup, maybe_decompress_gzip, restore_db_backup
+from core.event_tracker import get_event_analytics, track_event
 from core.manager import TimetableManager
 from core.metrics import TASKS_SENT_TO_QUEUE
 from core.semester_settings import SemesterSettingsManager
@@ -894,6 +895,90 @@ async def on_send_stats_chart(callback: CallbackQuery, button: Button, manager: 
         await cb_msg.answer("❌ Не удалось сгенерировать график. Проверьте логи.")
 
 
+async def on_analytics_period_selected(callback: CallbackQuery, widget: Any, manager: DialogManager, item_id: str) -> None:
+    manager.dialog_data["analytics_period"] = int(item_id)
+
+
+def format_event_analytics_text(stats: dict[str, Any], period_label: str) -> str:
+    """Форматирует продуктовую аналитику из user_events для экрана админ-панели."""
+    top_features = stats.get("top_features") or []
+    if top_features:
+        features_text = "\n".join(
+            f"  • {html.escape(str(label))}: <b>{ev_cnt}</b> ({u_cnt} юз.)" for _, label, ev_cnt, u_cnt in top_features
+        )
+    else:
+        features_text = "  • Пока нет событий за период"
+
+    ob = stats.get("onboarding") or {}
+    ob_start = int(ob.get("started", 0))
+    ob_role = int(ob.get("role_selected", 0))
+    ob_group = int(ob.get("group_selected", 0))
+    ob_conv = f" ({round(ob_group / ob_start * 100, 1)}%)" if ob_start > 0 else ""
+
+    sg = stats.get("sub_gate") or {}
+    sg_shown = int(sg.get("shown", 0))
+    sg_passed = int(sg.get("passed", 0))
+    sg_failed = int(sg.get("failed", 0))
+    sg_conv = f" ({round(sg_passed / sg_shown * 100, 1)}%)" if sg_shown > 0 else ""
+
+    srch = stats.get("search") or {}
+    srch_total = int(srch.get("total", 0))
+    srch_empty = int(srch.get("not_found", 0))
+    srch_empty_pct = f" ({round(srch_empty / srch_total * 100, 1)}%)" if srch_total > 0 else ""
+
+    top_sources = stats.get("top_sources") or []
+    if top_sources:
+        sources_text = "\n".join(f"  • <code>{html.escape(str(src))}</code>: <b>{cnt}</b>" for src, cnt in top_sources)
+    else:
+        sources_text = "  • Нет UTM-источников за период"
+
+    dau_1d = stats.get("dau_1d", 0)
+    wau_7d = stats.get("wau_7d", 0)
+    mau_30d = stats.get("mau_30d", 0)
+
+    return (
+        f"🔎 <b>Продуктовая аналитика</b> (Период: <b>{html.escape(period_label)}</b>)\n\n"
+        f"⚡ <b>События (user_events)</b>\n"
+        f"  • Всего событий: <b>{stats.get('total_events', 0)}</b>\n"
+        f"  • Уникальных юзеров: <b>{stats.get('unique_users', 0)}</b>\n"
+        f"  • Честный DAU / WAU / MAU: <b>{dau_1d} / {wau_7d} / {mau_30d}</b>\n\n"
+        f"🏆 <b>Топ разделов и фич</b>\n{features_text}\n\n"
+        f"🎯 <b>Воронка онбординга</b>\n"
+        f"  • Старт → Роль → Группа: <b>{ob_start} → {ob_role} → {ob_group}</b>{ob_conv}\n\n"
+        f"📢 <b>Гейт подписки</b>\n"
+        f"  • Показан → Прошли / Отказ: <b>{sg_shown} → {sg_passed} / {sg_failed}</b>{sg_conv}\n\n"
+        f"🔍 <b>Поиск и темы</b>\n"
+        f"  • Поисков: <b>{srch_total}</b>, не найдено: <b>{srch_empty}</b>{srch_empty_pct}\n"
+        f"  • Смен тем: <b>{stats.get('theme_changes', 0)}</b>\n\n"
+        f"🔗 <b>Источники (/start UTM)</b>\n{sources_text}"
+    )
+
+
+async def get_analytics_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[str, Any]:
+    """Загружает продуктовую аналитику из таблицы user_events."""
+    user_data_manager = dialog_manager.middleware_data.get("user_data_manager")
+    period = int(dialog_manager.dialog_data.get("analytics_period", 7))
+    period_map = {1: "День", 7: "Неделя", 30: "Месяц"}
+    period_label = period_map.get(period, f"{period} дн.")
+
+    session_factory = getattr(user_data_manager, "async_session_maker", None)
+    if session_factory is None:
+        analytics_text = "🔎 <b>Продуктовая аналитика</b>\n\n⚠️ База данных событий недоступна."
+    else:
+        try:
+            stats = await get_event_analytics(session_factory, days=period)
+            analytics_text = format_event_analytics_text(stats, period_label)
+        except Exception as exc:
+            logger.error("Error fetching event analytics: %s", exc)
+            analytics_text = "🔎 <b>Продуктовая аналитика</b>\n\n❌ Не удалось загрузить аналитику событий."
+
+    return {
+        "analytics_text": analytics_text,
+        "period": period,
+        "periods": [("День", 1), ("Неделя", 7), ("Месяц", 30)],
+    }
+
+
 _BROADCAST_KIND_LABELS = {
     "text": "текст (HTML)",
     "photo": "фото с HTML-подписью",
@@ -1283,6 +1368,14 @@ async def on_confirm_broadcast_send(callback: CallbackQuery, button: Button, man
         return
 
     await callback.answer("🚀 Рассылка поставлена в очередь...")
+    track_event(
+        manager.middleware_data,
+        admin_id,
+        "domain",
+        "broadcast",
+        "broadcast_started",
+        {"target": target, "kind": str(payload.get("kind") or "text"), "recipients": len(user_ids)},
+    )
     markup_json = _markup_json(payload.get("button"))
 
     async def _process_broadcast():
@@ -1713,10 +1806,32 @@ admin_dialog = Dialog(
                 on_click=on_period_selected,
             )
         ),
-        Button(Const("📈 График динамики"), id="stats_send_chart", on_click=on_send_stats_chart),
+        Row(
+            Button(Const("📈 График динамики"), id="stats_send_chart", on_click=on_send_stats_chart),
+            SwitchTo(Const("🔎 Аналитика событий"), id="stats_to_analytics", state=Admin.analytics),
+        ),
         SwitchTo(Const("◀️ В админ-панель"), id="stats_back", state=Admin.menu),
         getter=get_stats_data,
         state=Admin.stats,
+        parse_mode="HTML",
+    ),
+    Window(
+        Format("{analytics_text}"),
+        Row(
+            Select(
+                Jinja("{% if item[1] == period %}" "🔘 {{ item[0] }}" "{% else %}" "⚪️ {{ item[0] }}" "{% endif %}"),
+                id="select_analytics_period",
+                item_id_getter=lambda item: str(item[1]),
+                items="periods",
+                on_click=on_analytics_period_selected,
+            )
+        ),
+        Row(
+            SwitchTo(Const("◀️ К статистике"), id="analytics_to_stats", state=Admin.stats),
+            SwitchTo(Const("🏠 Админ-панель"), id="analytics_back_menu", state=Admin.menu),
+        ),
+        getter=get_analytics_data,
+        state=Admin.analytics,
         parse_mode="HTML",
     ),
     Window(

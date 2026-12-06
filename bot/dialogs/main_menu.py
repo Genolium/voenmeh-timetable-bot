@@ -11,6 +11,7 @@ from aiogram_dialog.widgets.text import Format
 from thefuzz import process
 
 from core.config import WELCOME_IMAGE_PATH
+from core.event_tracker import track_event
 from core.i18n import i18n
 from core.manager import TimetableManager
 from core.text_utils import normalize_group_name
@@ -82,6 +83,7 @@ async def on_user_type_selected(callback: CallbackQuery, button: Button, manager
     assert callback.data is not None
     user_type = callback.data.replace("user_type_", "")  # Извлекаем тип из callback_data (student/teacher)
     manager.dialog_data["user_type"] = user_type
+    track_event(manager.middleware_data, callback.from_user.id, "domain", "onboarding", "role_selected", {"role": user_type})
 
     if user_type == "student":
         await manager.switch_to(MainMenu.enter_group)
@@ -123,6 +125,14 @@ async def on_group_entered(message: Message, message_input: MessageInput, manage
     await user_data_manager.register_user(user_id=message.from_user.id, username=message.from_user.username)
     await user_data_manager.set_user_group(user_id=message.from_user.id, group=group_name)
     await user_data_manager.set_user_type(user_id=message.from_user.id, user_type="student")
+    track_event(
+        manager.middleware_data,
+        message.from_user.id,
+        "domain",
+        "onboarding",
+        "group_selected",
+        {"role": "student", "via": "input"},
+    )
 
     manager.dialog_data[DialogDataKeys.GROUP] = group_name
     manager.dialog_data.pop("group_suggestions", None)
@@ -163,6 +173,14 @@ async def on_teacher_entered(message: Message, message_input: MessageInput, mana
     await user_data_manager.register_user(user_id=message.from_user.id, username=message.from_user.username)
     await user_data_manager.set_user_group(user_id=message.from_user.id, group=teacher_name)
     await user_data_manager.set_user_type(user_id=message.from_user.id, user_type="teacher")
+    track_event(
+        manager.middleware_data,
+        message.from_user.id,
+        "domain",
+        "onboarding",
+        "group_selected",
+        {"role": "teacher", "via": "input"},
+    )
 
     manager.dialog_data[DialogDataKeys.GROUP] = teacher_name
     manager.dialog_data.pop("teacher_suggestions", None)
@@ -174,6 +192,14 @@ async def on_group_suggestion_selected(callback: CallbackQuery, widget: object, 
     await user_data_manager.register_user(user_id=callback.from_user.id, username=callback.from_user.username)
     await user_data_manager.set_user_group(user_id=callback.from_user.id, group=item_id)
     await user_data_manager.set_user_type(user_id=callback.from_user.id, user_type="student")
+    track_event(
+        manager.middleware_data,
+        callback.from_user.id,
+        "domain",
+        "onboarding",
+        "group_selected",
+        {"role": "student", "via": "suggestion"},
+    )
     manager.dialog_data[DialogDataKeys.GROUP] = item_id
     manager.dialog_data.pop("group_suggestions", None)
     await manager.switch_to(MainMenu.offer_tutorial)
@@ -188,6 +214,14 @@ async def on_teacher_suggestion_selected(
     await user_data_manager.register_user(user_id=callback.from_user.id, username=callback.from_user.username)
     await user_data_manager.set_user_group(user_id=callback.from_user.id, group=resolved)
     await user_data_manager.set_user_type(user_id=callback.from_user.id, user_type="teacher")
+    track_event(
+        manager.middleware_data,
+        callback.from_user.id,
+        "domain",
+        "onboarding",
+        "group_selected",
+        {"role": "teacher", "via": "suggestion"},
+    )
     manager.dialog_data[DialogDataKeys.GROUP] = resolved
     manager.dialog_data.pop("teacher_suggestions", None)
     await manager.switch_to(MainMenu.offer_tutorial)
