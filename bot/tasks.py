@@ -675,6 +675,24 @@ def send_media_group_task(
     )
 
 
+_exam_card_locks: Dict[str, asyncio.Lock] = {}
+_exam_card_locks_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_exam_card_lock(cache_key: str) -> asyncio.Lock:
+    """Возвращает per-key asyncio.Lock для текущего event loop."""
+    global _exam_card_locks_loop
+    loop = asyncio.get_running_loop()
+    if _exam_card_locks_loop is not loop:
+        _exam_card_locks.clear()
+        _exam_card_locks_loop = loop
+    lock = _exam_card_locks.get(cache_key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _exam_card_locks[cache_key] = lock
+    return lock
+
+
 async def _ensure_exam_card_file(
     group: str,
     entry: Dict[str, Any],
@@ -693,23 +711,24 @@ async def _ensure_exam_card_file(
     gen_dir.mkdir(parents=True, exist_ok=True)
     safe_key = sanitize_cache_key(cache_key)
     raw_path = (gen_dir / f"{safe_key}.png").resolve()
-    if not raw_path.exists() or raw_path.stat().st_size == 0:
-        tmp_path = (gen_dir / f"{safe_key}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp.png").resolve()
-        try:
-            ok = await generate_exam_schedule_image(
-                group=group,
-                group_entry=entry,
-                output_path=str(tmp_path),
-                user_theme=safe_theme,
-                lang=safe_lang,
-            )
-            if ok and tmp_path.exists() and tmp_path.stat().st_size > 0:
-                os.replace(tmp_path, raw_path)
-            else:
-                return None
-        finally:
-            tmp_path.unlink(missing_ok=True)
-    return Path(get_telegram_safe_image_path(str(raw_path)))
+    async with _get_exam_card_lock(safe_key):
+        if not raw_path.exists() or raw_path.stat().st_size == 0:
+            tmp_path = (gen_dir / f"{safe_key}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp.png").resolve()
+            try:
+                ok = await generate_exam_schedule_image(
+                    group=group,
+                    group_entry=entry,
+                    output_path=str(tmp_path),
+                    user_theme=safe_theme,
+                    lang=safe_lang,
+                )
+                if ok and tmp_path.exists() and tmp_path.stat().st_size > 0:
+                    os.replace(tmp_path, raw_path)
+                else:
+                    return None
+            finally:
+                tmp_path.unlink(missing_ok=True)
+        return Path(get_telegram_safe_image_path(str(raw_path)))
 
 
 async def _deliver_exam_photo(
