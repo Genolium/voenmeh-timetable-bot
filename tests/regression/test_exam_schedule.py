@@ -594,6 +594,28 @@ class TestExamImageRenderAndTasks:
                 res_ok = await _ensure_exam_card_file("О735Б", entry, "winter", "ru", "EXAMS_FRESH")
                 assert res_ok == (gen_dir / "EXAMS_FRESH.png").resolve()
 
+            # Concurrent requests for the same key deduplicate behind per-key lock
+            render_calls = 0
+
+            async def _fake_conc_gen(*, output_path, **kwargs):
+                nonlocal render_calls
+                render_calls += 1
+                await asyncio.sleep(0.02)
+                Path(output_path).write_bytes(b"dedup_png")
+                return True
+
+            with (
+                patch("core.image_generator.generate_exam_schedule_image", side_effect=_fake_conc_gen),
+                patch("bot.utils.image_compression.get_telegram_safe_image_path", side_effect=lambda p: p),
+            ):
+                conc_results = await asyncio.gather(
+                    _ensure_exam_card_file("О735Б", entry, "winter", "ru", "EXAMS_CONC"),
+                    _ensure_exam_card_file("О735Б", entry, "winter", "ru", "EXAMS_CONC"),
+                    _ensure_exam_card_file("О735Б", entry, "winter", "ru", "EXAMS_CONC"),
+                )
+                assert conc_results == [(gen_dir / "EXAMS_CONC.png").resolve()] * 3
+                assert render_calls == 1
+
         # _deliver_exam_photo error handling
         bot = AsyncMock()
         bot.send_photo = AsyncMock(return_value=SimpleNamespace(photo=[SimpleNamespace(file_id="fid1")]))
