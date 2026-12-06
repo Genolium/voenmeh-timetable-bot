@@ -26,6 +26,7 @@ from bot.text_formatters import (
     format_teacher_schedule_text,
     generate_dynamic_header,
 )
+from core.bot_identity import build_group_deeplink, build_group_share_url, is_shareable_group
 from core.config import (
     GOST_REPORT_BOT_MENU_URL,
     MEDIA_PATH,
@@ -365,6 +366,8 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
         "btn_text_week": _("btn_text_week"),
         "btn_export_ics": _("btn_export_ics"),
         "btn_customize": _("btn_customize"),
+        "btn_share_group": _("btn_share_group"),
+        "show_share_group": bool(is_group_target and is_shareable_group(str(group))),
         "btn_back": _("btn_back"),
         "more_title": _("more_title"),
     }
@@ -1210,6 +1213,31 @@ async def on_custom_lesson_input(message: Message, message_input: MessageInput, 
     await manager.switch_to(Schedule.customize)
 
 
+async def on_share_group_click(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    """Отправляет готовую карточку со ссылкой ?start=grp_... и кнопкой выбора чата группы."""
+    ctx = manager.current_context()
+    raw_group = ctx.dialog_data.get(DialogDataKeys.GROUP)
+    group = str(raw_group or "").strip()
+    if not is_shareable_group(group):
+        await callback.answer()
+        return
+
+    user_data_manager = manager.middleware_data.get("user_data_manager")
+    user_id = callback.from_user.id if callback.from_user else None
+    lang = await user_data_manager.get_user_language(user_id) if user_data_manager and user_id else "ru"
+
+    deep_link = build_group_deeplink(group)
+    share_url = build_group_share_url(group, lang=lang)
+    text = i18n.get("share_group_message", lang=lang, group=html.escape(group), link=html.escape(deep_link))
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text=i18n.get("btn_share_pick_chat", lang=lang), url=share_url)]]
+    )
+    track_event(manager.middleware_data, user_id, "domain", "share_group", "share_group_clicked", {"group": group})
+    await callback.answer()
+    cb_msg: Any = callback.message
+    await cb_msg.answer(text, reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
+
+
 def _when_has_lessons(data: dict, widget: object, manager: object) -> bool:
     return bool(data.get("has_lessons"))
 
@@ -1228,6 +1256,10 @@ def _when_show_my_group(data: dict, widget: object, manager: object) -> bool:
 
 def _when_show_gost_report(data: dict, widget: object, manager: object) -> bool:
     return bool(data.get("show_gost_report"))
+
+
+def _when_show_share_group(data: dict, widget: object, manager: object) -> bool:
+    return bool(data.get("show_share_group"))
 
 
 async def on_news_clicked(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
@@ -1358,6 +1390,12 @@ schedul_dialog_windows = [
                 Format("{btn_customize}"),
                 id="customize_schedule",
                 on_click=on_customize_click,
+            ),
+            Button(
+                Format("{btn_share_group}"),
+                id="share_group_btn",
+                on_click=on_share_group_click,
+                when=_when_show_share_group,
             ),
             Button(
                 Format("{btn_change_group}"),

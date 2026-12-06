@@ -23,6 +23,7 @@ EVENT_FEATURE_LABELS: dict[str, str] = {
     "schedule_week": "Расписание на неделю (текст)",
     "week_image": "Картинка недели",
     "export_ics": "Экспорт в календарь (.ics)",
+    "share_group": "Поделиться с группой",
     "search": "Поиск (группа / препод / ауд.)",
     "inline_search": "Inline-поиск",
     "themes": "Темы оформления",
@@ -61,6 +62,8 @@ def classify_widget_feature(widget_id: str) -> str:
     wid = widget_id.lower()
     if "export_ics" in wid or "ics" in wid:
         return "export_ics"
+    if "share_group" in wid:
+        return "share_group"
     if any(k in wid for k in ("week_image", "full_week_img", "image_week", "original_file", "back_to_day_img")):
         return "week_image"
     if "full_week" in wid or "week_text" in wid:
@@ -79,7 +82,7 @@ def classify_widget_feature(widget_id: str) -> str:
         return "feedback"
     if any(k in wid for k in ("about", "help", "tutorial")):
         return "about"
-    if any(k in wid for k in ("user_type", "group_suggest", "teacher_suggest")):
+    if any(k in wid for k in ("user_type", "group_suggest", "teacher_suggest", "invited_group", "other_group")):
         return "onboarding"
     if any(k in wid for k in ("setting", "evening", "morning", "reminder", "diff_notify", "lang_", "change_role")):
         return "settings"

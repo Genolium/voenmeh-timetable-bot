@@ -6,6 +6,7 @@ class MainMenu(StatesGroup):
     choose_user_type = State()  # Выбор роли: студент или преподаватель
     enter_group = State()  # Ввод группы для студентов
     enter_teacher = State()  # Ввод ФИО преподавателя
+    confirm_invited_group = State()  # 1-клик подтверждение группы из deep-link ?start=grp_...
     offer_tutorial = State()
 
 

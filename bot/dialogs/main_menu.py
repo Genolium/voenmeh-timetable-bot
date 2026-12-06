@@ -41,6 +41,9 @@ async def get_main_menu_data(dialog_manager: DialogManager, **kwargs: Any) -> di
     def _(k: str, **kw: Any) -> str:
         return cast(str, i18n.get(k, lang=user_lang, **kw))
 
+    start_data = dialog_manager.start_data if isinstance(dialog_manager.start_data, dict) else {}
+    invited_group = str(start_data.get("invited_group") or dialog_manager.dialog_data.get("invited_group") or "")
+
     return {
         "random_group": random_group,
         "welcome_title": _("welcome_title"),
@@ -64,6 +67,10 @@ async def get_main_menu_data(dialog_manager: DialogManager, **kwargs: Any) -> di
         ],
         "onboarding_reminders_hint": _("onboarding_reminders_hint"),
         "pick_suggestion": _("pick_suggestion"),
+        "invited_group": invited_group,
+        "invited_group_title": _("invited_group_title", group=html.escape(invited_group)),
+        "btn_confirm_invited_group": _("btn_confirm_invited_group", group=invited_group),
+        "btn_choose_other_group": _("btn_choose_other_group"),
     }
 
 
@@ -240,6 +247,42 @@ async def on_show_tutorial_clicked(callback: CallbackQuery, button: Button, mana
     await manager.start(About.page_1, mode=StartMode.RESET_STACK)
 
 
+async def on_confirm_invited_group(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    """Подтверждает группу из deep-link ?start=grp_... в 1 клик и открывает расписание."""
+    start_data = manager.start_data if isinstance(manager.start_data, dict) else {}
+    invited_group = str(start_data.get("invited_group") or manager.dialog_data.get("invited_group") or "").strip()
+    if not invited_group:
+        await manager.switch_to(MainMenu.choose_user_type)
+        return
+
+    user_data_manager = cast(UserDataManager, manager.middleware_data.get("user_data_manager"))
+    await user_data_manager.register_user(
+        user_id=callback.from_user.id,
+        username=callback.from_user.username,
+        acq_source=f"grp:{invited_group}",
+    )
+    await user_data_manager.set_user_group(user_id=callback.from_user.id, group=invited_group)
+    await user_data_manager.set_user_type(user_id=callback.from_user.id, user_type="student")
+    track_event(
+        manager.middleware_data,
+        callback.from_user.id,
+        "domain",
+        "onboarding",
+        "group_selected",
+        {"role": "student", "via": "deep_link", "group": invited_group},
+    )
+    await manager.start(
+        Schedule.view,
+        data={DialogDataKeys.GROUP: invited_group},
+        mode=StartMode.RESET_STACK,
+    )
+
+
+async def on_choose_other_group(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    """Отказ от предложенной группы из deep-link — переход к обычному выбору роли."""
+    await manager.switch_to(MainMenu.choose_user_type)
+
+
 dialog = Dialog(
     # Окно выбора языка (теперь первое в onboarding)
     Window(
@@ -334,6 +377,26 @@ dialog = Dialog(
             on_click=lambda c, b, m: m.switch_to(MainMenu.choose_user_type),
         ),
         state=MainMenu.enter_teacher,
+        getter=get_main_menu_data,
+        parse_mode="HTML",
+    ),
+    Window(
+        StaticMedia(path=WELCOME_IMAGE_PATH),
+        Format("{invited_group_title}"),
+        Format("{onboarding_reminders_hint}"),
+        Column(
+            Button(
+                Format("{btn_confirm_invited_group}"),
+                id="confirm_invited_group",
+                on_click=on_confirm_invited_group,
+            ),
+            Button(
+                Format("{btn_choose_other_group}"),
+                id="choose_other_group",
+                on_click=on_choose_other_group,
+            ),
+        ),
+        state=MainMenu.confirm_invited_group,
         getter=get_main_menu_data,
         parse_mode="HTML",
     ),
