@@ -310,9 +310,15 @@
         "That's all for today! You can rest.",
         "School day over. Have a good evening!"
     ],
+    "reminder_exam": [
+        "Exam in {minutes} minutes — stay calm and focused!",
+        "Exam starts in {minutes} minutes! Good luck!",
+        "Almost exam time — you've got this!"
+    ],
     "reminder_break_long_fmt": "Long break {duration} min until {next_time}. {advice}",
     "reminder_break_medium_fmt": "Break {duration} min until {next_time}. {advice}",
     "reminder_header_first": "🔔 <b>{text}</b>\n\n",
+    "reminder_header_exam": "🎓 <b>{text}</b>\n\n",
     "reminder_header_break": "✅ <b>Lesson finished!</b>\n{text}\n\n☕️ <b>Next lesson:</b>\n",
     "reminder_header_final": "🎉 <b>{text}</b>",
     "fmt_teacher_with": "<i>with {teachers}</i>",

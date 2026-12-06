@@ -36,6 +36,7 @@ _COL_RE = re.compile(r"^([A-Z]+)(\d+)$")
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 _REL_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 _SHIFT_START_TIMES = {"утро": "10:00", "вечер": "14:00"}
+_SHIFT_END_TIMES = {"утро": "13:00", "вечер": "17:00"}
 _MONTHS_RU_GEN = {
     1: "января",
     2: "февраля",
@@ -426,12 +427,13 @@ def is_date_in_session_period(
         shift_raw = str(exam.get("shift") or "").strip()
         shift_low = shift_raw.lower()
         start_time = _SHIFT_START_TIMES.get(shift_low, "")
+        end_time = _SHIFT_END_TIMES.get(shift_low, "")
         time_display = f"{start_time} ({shift_raw})" if start_time and shift_raw else (shift_raw or "Экзамен")
         exams_on_day.append(
             {
                 "time": time_display,
                 "start_time_raw": start_time,
-                "end_time_raw": "",
+                "end_time_raw": end_time,
                 "subject": str(exam.get("subject") or "Экзамен"),
                 "type": "Экзамен",
                 "room": str(exam.get("room") or ""),
@@ -441,6 +443,62 @@ def is_date_in_session_period(
             }
         )
     return True, exams_on_day
+
+
+def _norm_person(name: str) -> str:
+    return name.replace(" ", "").replace("\u00a0", "").replace(".", "").strip().upper()
+
+
+def get_teacher_exams_for_date(
+    target_date: date,
+    exam_data: dict[str, Any] | None,
+    teacher_name: str,
+) -> list[dict[str, Any]]:
+    """Возвращает экзамены преподавателя на target_date, сгруппированные по потоку."""
+    target_norm = _norm_person(teacher_name)
+    if not target_norm or not isinstance(exam_data, dict):
+        return []
+    groups = exam_data.get("groups")
+    if not isinstance(groups, dict):
+        return []
+
+    target_iso = target_date.isoformat()
+    grouped: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for group_up, entry in groups.items():
+        for exam in (entry or {}).get("exams") or []:
+            if exam.get("date_iso") != target_iso:
+                continue
+            parts = re.split(r"\s*[;,]\s*", str(exam.get("teacher") or ""))
+            if not any(_norm_person(p) == target_norm for p in parts if p):
+                continue
+            shift_raw = str(exam.get("shift") or "").strip()
+            shift_low = shift_raw.lower()
+            start_time = _SHIFT_START_TIMES.get(shift_low, "")
+            end_time = _SHIFT_END_TIMES.get(shift_low, "")
+            time_display = f"{start_time} ({shift_raw})" if start_time and shift_raw else (shift_raw or "Экзамен")
+            subject = str(exam.get("subject") or "Экзамен")
+            room = str(exam.get("room") or "")
+            key = (start_time, shift_raw, subject, room)
+            item = grouped.setdefault(
+                key,
+                {
+                    "time": time_display,
+                    "start_time_raw": start_time,
+                    "end_time_raw": end_time,
+                    "subject": subject,
+                    "type": "Экзамен",
+                    "room": room,
+                    "teachers": str(exam.get("teacher") or ""),
+                    "groups": [],
+                    "is_exam": True,
+                },
+            )
+            if group_up not in item["groups"]:
+                item["groups"].append(group_up)
+
+    for item in grouped.values():
+        item["groups"].sort()
+    return sorted(grouped.values(), key=lambda x: (x["start_time_raw"], x["subject"]))
 
 
 def plural_ru(count: int, one: str, few: str, many: str) -> str:

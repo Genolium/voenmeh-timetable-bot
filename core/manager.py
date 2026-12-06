@@ -9,7 +9,7 @@ from rapidfuzz import fuzz, process
 from redis.asyncio.client import Redis
 
 from core.config import CACHE_LIFETIME, DAY_MAP, MOSCOW_TZ, REDIS_SCHEDULE_CACHE_KEY
-from core.exam_schedule import is_date_in_session_period, load_exam_schedule
+from core.exam_schedule import get_teacher_exams_for_date, is_date_in_session_period, load_exam_schedule
 from core.semester_calendar import SemesterInfo, get_semester_info, resolve_semester_dates
 
 logger = logging.getLogger(__name__)
@@ -476,6 +476,8 @@ class TimetableManager:
 
                     if is_every_week or is_odd_match or is_even_match:
                         lessons_for_day.append(lesson)
+        elif is_session:
+            lessons_for_day = get_teacher_exams_for_date(target_date, exam_data, exact_match)
 
         return {
             "teacher": exact_match,

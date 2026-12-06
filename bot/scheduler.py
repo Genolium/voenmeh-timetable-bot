@@ -426,52 +426,81 @@ async def minutely_reminders_checker(
 
                 # Сортируем уроки по времени начала (HH:MM сортируется лексикографически)
                 sorted_lessons = sorted(lessons, key=lambda x: x.get("start_time_raw", ""))
-                first_lesson = sorted_lessons[0]
+                exam_lessons = [lesson for lesson in sorted_lessons if lesson.get("is_exam")]
+                regular_lessons = [lesson for lesson in sorted_lessons if not lesson.get("is_exam")]
 
-                # Время начала первой пары
-                first_start_raw = first_lesson.get("start_time_raw", "")
-                if not first_start_raw or first_start_raw == "N/A":
-                    continue
-                first_start_time = datetime.strptime(first_start_raw, "%H:%M").time()
-                first_start_dt = MOSCOW_TZ.localize(datetime.combine(today, first_start_time))
+                exam_starts: list[tuple[dict[str, Any], datetime]] = []
+                for exam in exam_lessons:
+                    ex_start_raw = exam.get("start_time_raw", "")
+                    if ex_start_raw and ex_start_raw != "N/A":
+                        ex_start_time = datetime.strptime(ex_start_raw, "%H:%M").time()
+                        exam_starts.append((exam, MOSCOW_TZ.localize(datetime.combine(today, ex_start_time))))
 
-                # Вычисляем события окончания пар для текущей минуты
+                first_lesson = None
+                first_start_dt = None
                 end_events = []
-                for i, lesson in enumerate(sorted_lessons):
-                    end_raw = lesson.get("end_time_raw", "")
-                    if not end_raw or end_raw == "N/A":
-                        continue
-                    try:
-                        end_time = datetime.strptime(end_raw, "%H:%M").time()
-                        end_dt = MOSCOW_TZ.localize(datetime.combine(today, end_time))
-                        if end_dt.hour == now.hour and end_dt.minute == now.minute:
-                            next_lesson = next(
-                                (cand for cand in sorted_lessons[i + 1 :] if (cand.get("start_time_raw") or "") >= end_raw),
-                                None,
-                            )
-                            is_last = next_lesson is None
-                            break_dur = None
-                            if next_lesson:
-                                n_start_raw = next_lesson.get("start_time_raw", "")
-                                if n_start_raw and n_start_raw != "N/A":
-                                    n_start = datetime.strptime(n_start_raw, "%H:%M").time()
-                                    break_dur = int(
-                                        (datetime.combine(today, n_start) - datetime.combine(today, end_time)).total_seconds()
-                                        / 60
+                if regular_lessons:
+                    first_lesson = regular_lessons[0]
+                    first_start_raw = first_lesson.get("start_time_raw", "")
+                    if first_start_raw and first_start_raw != "N/A":
+                        first_start_time = datetime.strptime(first_start_raw, "%H:%M").time()
+                        first_start_dt = MOSCOW_TZ.localize(datetime.combine(today, first_start_time))
+
+                        # Вычисляем события окончания пар для текущей минуты
+                        for i, lesson in enumerate(regular_lessons):
+                            end_raw = lesson.get("end_time_raw", "")
+                            if not end_raw or end_raw == "N/A":
+                                continue
+                            try:
+                                end_time = datetime.strptime(end_raw, "%H:%M").time()
+                                end_dt = MOSCOW_TZ.localize(datetime.combine(today, end_time))
+                                if end_dt.hour == now.hour and end_dt.minute == now.minute:
+                                    next_lesson = next(
+                                        (
+                                            cand
+                                            for cand in regular_lessons[i + 1 :]
+                                            if (cand.get("start_time_raw") or "") >= end_raw
+                                        ),
+                                        None,
                                     )
-                            end_events.append((next_lesson, "final" if is_last else "break", break_dur))
-                    except (ValueError, KeyError):
-                        pass
+                                    is_last = next_lesson is None
+                                    break_dur = None
+                                    if next_lesson:
+                                        n_start_raw = next_lesson.get("start_time_raw", "")
+                                        if n_start_raw and n_start_raw != "N/A":
+                                            n_start = datetime.strptime(n_start_raw, "%H:%M").time()
+                                            break_dur = int(
+                                                (
+                                                    datetime.combine(today, n_start) - datetime.combine(today, end_time)
+                                                ).total_seconds()
+                                                / 60
+                                            )
+                                    end_events.append((next_lesson, "final" if is_last else "break", break_dur))
+                            except (ValueError, KeyError):
+                                pass
+
+                if not exam_starts and first_start_dt is None:
+                    continue
 
                 # Отправляем напоминания пользователям группы
                 for user_id, reminder_time, lang in group_user_list:
+                    # 0. Напоминания перед началом экзаменов
+                    for exam, exam_start_dt in exam_starts:
+                        exam_rem_dt = exam_start_dt - timedelta(minutes=reminder_time)
+                        if exam_rem_dt.hour == now.hour and exam_rem_dt.minute == now.minute:
+                            await asyncio.to_thread(
+                                send_lesson_reminder_task.send, user_id, exam, "exam", None, reminder_time, lang
+                            )
+                            logger.info(f"Отправлено напоминание об экзамене для {user_id}")
+
                     # 1. Напоминание перед началом первой пары
-                    reminder_dt = first_start_dt - timedelta(minutes=reminder_time)
-                    if reminder_dt.hour == now.hour and reminder_dt.minute == now.minute:
-                        await asyncio.to_thread(
-                            send_lesson_reminder_task.send, user_id, first_lesson, "first", None, reminder_time, lang
-                        )
-                        logger.info(f"Отправлено напоминание о первой паре для {user_id}")
+                    if first_start_dt is not None:
+                        reminder_dt = first_start_dt - timedelta(minutes=reminder_time)
+                        if reminder_dt.hour == now.hour and reminder_dt.minute == now.minute:
+                            await asyncio.to_thread(
+                                send_lesson_reminder_task.send, user_id, first_lesson, "first", None, reminder_time, lang
+                            )
+                            logger.info(f"Отправлено напоминание о первой паре для {user_id}")
 
                     # 2. Напоминания об окончании пар и перерывах
                     for next_lesson, rem_type, break_dur in end_events:
