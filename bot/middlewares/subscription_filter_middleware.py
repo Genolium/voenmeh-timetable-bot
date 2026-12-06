@@ -10,6 +10,7 @@ from redis.asyncio.client import Redis
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from core.config import ADMIN_IDS
+from core.event_tracker import track_event
 from core.subscription_filter import SubscriptionFilterManager
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,7 @@ class SubscriptionFilterMiddleware(BaseMiddleware):
             )
 
             if is_sub:
+                track_event(data, user_id, "domain", "sub_gate", "sub_gate_passed", {"gate": "global"})
                 await event.callback_query.answer("✅ Подписка подтверждена! Приятного пользования ботом.", show_alert=True)
                 try:
                     if event.callback_query.message:
@@ -123,6 +125,7 @@ class SubscriptionFilterMiddleware(BaseMiddleware):
                 except Exception:
                     pass
             else:
+                track_event(data, user_id, "domain", "sub_gate", "sub_gate_failed", {"gate": "global"})
                 await event.callback_query.answer(
                     "❌ Вы ещё не подписались на все обязательные каналы! Пожалуйста, подпишитесь и нажмите кнопку снова.",
                     show_alert=True,
@@ -164,6 +167,7 @@ class SubscriptionFilterMiddleware(BaseMiddleware):
             return await handler(event, data)
 
         # 6. Пользователь не подписан - блокируем и показываем Gatekeeper
+        track_event(data, user_id, "domain", "sub_gate", "sub_gate_shown", {"gate": "global"})
         markup = self._build_gatekeeper_markup(channels)
         text = self._build_gatekeeper_text(channels)
 

@@ -11,6 +11,7 @@ from aiogram_dialog.widgets.text import Const, Format
 
 from bot.text_formatters import format_classroom_schedule_text, format_teacher_schedule_text
 from core.config import CLASSROOM_IMAGE_PATH, MOSCOW_TZ, SEARCH_IMAGE_PATH, TEACHER_IMAGE_PATH
+from core.event_tracker import track_event
 from core.i18n import i18n
 from core.manager import TimetableManager
 from core.text_utils import normalize_group_name, transliterate_failed_search
@@ -128,6 +129,15 @@ async def on_group_input(message: Message, message_input: MessageInput, manager:
     found = timetable_manager.find_groups(normalized)
     if not found:
         found = timetable_manager.find_groups_fuzzy(normalized)
+    uid = message.from_user.id if message.from_user else None
+    track_event(
+        manager.middleware_data,
+        uid,
+        "domain",
+        "search",
+        "search_executed",
+        {"search_type": "group", "found": bool(found), "results": len(found)},
+    )
     if not found:
         await message.answer(_("find_group_not_found"))
         return
@@ -165,6 +175,15 @@ async def on_teacher_input(message: Message, message_input: MessageInput, manage
         translit_query = transliterate_failed_search(query)
         found_teachers = timetable_manager.find_teachers(translit_query)
 
+    uid = message.from_user.id if message.from_user else None
+    track_event(
+        manager.middleware_data,
+        uid,
+        "domain",
+        "search",
+        "search_executed",
+        {"search_type": "teacher", "found": bool(found_teachers), "results": len(found_teachers)},
+    )
     if not found_teachers:
         await message.answer(_("find_teacher_not_found"))
         return
@@ -204,6 +223,15 @@ async def on_classroom_input(message: Message, message_input: MessageInput, mana
     # Most classrooms are numbers, but some have letters (e.g. 521a)
     found_classrooms = timetable_manager.find_classrooms(query)
 
+    uid = message.from_user.id if message.from_user else None
+    track_event(
+        manager.middleware_data,
+        uid,
+        "domain",
+        "search",
+        "search_executed",
+        {"search_type": "classroom", "found": bool(found_classrooms), "results": len(found_classrooms)},
+    )
     if not found_classrooms:
         await message.answer(_("find_classroom_not_found"))
         return
