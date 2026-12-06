@@ -57,6 +57,7 @@ class Admin(StatesGroup):
     menu = State()
     sections = State()
     stats = State()
+    analytics = State()
     broadcast = State()
     broadcast_menu = State()
     diagnostics_menu = State()

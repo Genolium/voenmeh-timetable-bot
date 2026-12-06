@@ -52,6 +52,7 @@ from core.alert_webhook import run_alert_webhook_server
 from core.bot_identity import set_bot_username
 from core.business_alerts import start_business_monitoring
 from core.config import ADMIN_IDS, settings
+from core.event_tracker import EventTracker, sanitize_acq_source, track_event
 from core.image_generator import shutdown_image_generator
 from core.manager import TimetableManager
 from core.telemetry import TelemetryHandles, setup_telemetry, shutdown_telemetry
@@ -186,11 +187,29 @@ async def start_command_handler(message: Message, dialog_manager: DialogManager,
         return
 
     try:
+        raw_start_args = (command.args or "").strip() if command and getattr(command, "args", None) else ""
+        clean_source = sanitize_acq_source(raw_start_args)
+        if clean_source and hasattr(user_data_manager, "set_user_acq_source"):
+            try:
+                maybe_coro = user_data_manager.set_user_acq_source(message.from_user.id, clean_source)
+                if asyncio.iscoroutine(maybe_coro):
+                    await maybe_coro
+            except Exception:
+                logging.debug("Failed to persist acq_source for user %s", message.from_user.id)
+
         # Deep link: t.me/bot?start=group_О735Б — предпросмотр без смены сохранённой группы.
         if command and command.args and command.args.startswith("group_"):
             deep_group = normalize_group_name(command.args[len("group_") :])
             timetable_manager = dialog_manager.middleware_data.get("manager")
             if deep_group and timetable_manager and deep_group in timetable_manager._schedules:
+                track_event(
+                    dialog_manager.middleware_data,
+                    message.from_user.id,
+                    "domain",
+                    "schedule_day",
+                    "deep_link_group_preview",
+                    {"group": deep_group},
+                )
                 await dialog_manager.start(
                     Schedule.view,
                     data={"group": deep_group},
@@ -202,6 +221,14 @@ async def start_command_handler(message: Message, dialog_manager: DialogManager,
         if saved_group:
             await dialog_manager.start(Schedule.view, data={"group": saved_group}, mode=StartMode.RESET_STACK)
         else:
+            track_event(
+                dialog_manager.middleware_data,
+                message.from_user.id,
+                "domain",
+                "onboarding",
+                "onboarding_start",
+                {"source": clean_source} if clean_source else None,
+            )
             lang_code = str(getattr(message.from_user, "language_code", "") or "").lower()
             if lang_code.startswith("ru"):
                 try:
@@ -435,7 +462,8 @@ async def main():
     dp.update.middleware(SessionMiddleware(user_data_manager.async_session_maker))
     from bot.middlewares.activity_logging_middleware import ActivityLoggingMiddleware
 
-    dp.update.middleware(ActivityLoggingMiddleware())  # Middleware для логирования активности пользователей
+    event_tracker = EventTracker(user_data_manager.async_session_maker)
+    dp.update.middleware(ActivityLoggingMiddleware(event_tracker=event_tracker))  # Логирование и запись user_events
     dp.update.middleware(LoggingMiddleware())  # Middleware для сбора метрик и логов
     # Автоочистка чатов полностью отключена
     dp.update.middleware(I18nMiddleware())  # Интернационализация (после UserData!)
@@ -536,6 +564,7 @@ async def main():
             [
                 asyncio.create_task(run_metrics_server()),
                 asyncio.create_task(start_business_monitoring()),
+                asyncio.create_task(event_tracker.run_flush_loop()),
                 asyncio.create_task(_notify_admins_start()),
             ]
         )
@@ -569,6 +598,10 @@ async def main():
             pass
         try:
             await bot.session.close()
+        except Exception:
+            pass
+        try:
+            await event_tracker.shutdown()
         except Exception:
             pass
         try:

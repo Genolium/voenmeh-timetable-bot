@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from core.config import MOSCOW_TZ
 from core.db import User
+from core.event_tracker import get_daily_active_from_events, sanitize_acq_source
 from core.themes import DEFAULT_THEME, get_all_theme_ids, is_valid_theme
 from core.time_utils import now_msk_naive
 
@@ -222,40 +223,71 @@ class UserDataManager:
         except Exception as e:
             logger.warning(f"Failed to clear user cache: {e}")
 
-    async def register_user(self, user_id: int, username: Optional[str]) -> None:
+    async def register_user(
+        self,
+        user_id: int,
+        username: Optional[str],
+        acq_source: Optional[str] = None,
+    ) -> None:
         """Регистрирует нового пользователя или обновляет дату последней активности."""
+        clean_source = sanitize_acq_source(acq_source)
         async with self.async_session_maker() as session:
             user = await session.get(User, user_id)
             if user:
                 user.last_active_date = now_msk_naive()
                 if username is not None and user.username != username:
                     user.username = username
+                if clean_source and not user.acq_source:
+                    user.acq_source = clean_source
                 if user.is_blocked:
                     user.is_blocked = False
                     user.blocked_date = None
             else:
-                user = User(user_id=user_id, username=username)
+                user = User(user_id=user_id, username=username, acq_source=clean_source)
                 session.add(user)
             await session.commit()
         # НЕ очищаем кэш при простом обновлении last_active_date
 
-    async def register_user_and_get(self, user_id: int, username: Optional[str]) -> Optional["User"]:
+    async def register_user_and_get(
+        self,
+        user_id: int,
+        username: Optional[str],
+        acq_source: Optional[str] = None,
+    ) -> Optional["User"]:
         """Регистрирует/обновляет пользователя и возвращает его объект за одну сессию."""
+        clean_source = sanitize_acq_source(acq_source)
         async with self.async_session_maker() as session:
             user = await session.get(User, user_id)
             if user:
                 user.last_active_date = now_msk_naive()
                 if username is not None and user.username != username:
                     user.username = username
+                if clean_source and not user.acq_source:
+                    user.acq_source = clean_source
                 if user.is_blocked:
                     user.is_blocked = False
                     user.blocked_date = None
             else:
-                user = User(user_id=user_id, username=username)
+                user = User(user_id=user_id, username=username, acq_source=clean_source)
                 session.add(user)
             await session.commit()
             await session.refresh(user)
             return user
+
+    async def set_user_acq_source(self, user_id: int, acq_source: Optional[str]) -> bool:
+        """Фиксирует источник привлечения (first-touch: только если ещё не задан)."""
+        clean_source = sanitize_acq_source(acq_source)
+        if not clean_source:
+            return False
+        async with self.async_session_maker() as session:
+            stmt = (
+                update(User)
+                .where(User.user_id == user_id, User.acq_source.is_(None))
+                .values(acq_source=clean_source)
+            )
+            result: Any = await session.execute(stmt)
+            await session.commit()
+            return bool(getattr(result, "rowcount", 0))
 
     async def set_user_blocked(self, user_id: int, is_blocked: bool = True) -> None:
         """Устанавливает статус блокировки бота пользователем (отток)."""
@@ -588,8 +620,16 @@ class UserDataManager:
             )
             act_rows = {str(day)[:10]: int(cnt) for day, cnt in (await session.execute(stmt_act)).all() if day is not None}
 
+        try:
+            event_rows = await get_daily_active_from_events(self.async_session_maker, start_bound, end_bound)
+        except Exception as exc:
+            logger.debug("Failed to fetch event-based DAU history: %s", exc)
+            event_rows = {}
+
         new_users = [new_rows.get(d.strftime("%Y-%m-%d"), 0) for d in dates]
-        active_users = [act_rows.get(d.strftime("%Y-%m-%d"), 0) for d in dates]
+        active_users = [
+            max(act_rows.get(d.strftime("%Y-%m-%d"), 0), event_rows.get(d.strftime("%Y-%m-%d"), 0)) for d in dates
+        ]
         return dates, new_users, active_users
 
     async def get_segment_user_ids(
