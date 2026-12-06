@@ -280,11 +280,7 @@ class UserDataManager:
         if not clean_source:
             return False
         async with self.async_session_maker() as session:
-            stmt = (
-                update(User)
-                .where(User.user_id == user_id, User.acq_source.is_(None))
-                .values(acq_source=clean_source)
-            )
+            stmt = update(User).where(User.user_id == user_id, User.acq_source.is_(None)).values(acq_source=clean_source)
             result: Any = await session.execute(stmt)
             await session.commit()
             return bool(getattr(result, "rowcount", 0))
@@ -627,9 +623,7 @@ class UserDataManager:
             event_rows = {}
 
         new_users = [new_rows.get(d.strftime("%Y-%m-%d"), 0) for d in dates]
-        active_users = [
-            max(act_rows.get(d.strftime("%Y-%m-%d"), 0), event_rows.get(d.strftime("%Y-%m-%d"), 0)) for d in dates
-        ]
+        active_users = [max(act_rows.get(d.strftime("%Y-%m-%d"), 0), event_rows.get(d.strftime("%Y-%m-%d"), 0)) for d in dates]
         return dates, new_users, active_users
 
     async def get_segment_user_ids(

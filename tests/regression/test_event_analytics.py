@@ -91,6 +91,8 @@ class TestEventHelpers:
         track_event(tracker, None, "domain", "onboarding", "onboarding_start")
         track_event(tracker, 0, "domain", "onboarding", "onboarding_start")
         track_event(tracker, -5, "domain", "onboarding", "onboarding_start")
+        track_event(tracker, True, "domain", "onboarding", "onboarding_start")
+        track_event(tracker, MagicMock(), "domain", "onboarding", "onboarding_start")
         assert tracker.pending_count == 0
 
         track_event(tracker, 10, "domain", "onboarding", "onboarding_start", {"source": "tg"})
@@ -125,6 +127,8 @@ class TestEventTrackerPersistence:
         flushed_tail = await tracker.shutdown()
         assert flushed_tail >= 0
         assert tracker.pending_count == 0
+        # Calling shutdown again covers empty _flush_tasks branch
+        assert await tracker.shutdown() == 0
 
         stats = await get_event_analytics(udm.async_session_maker, days=7)
         assert stats["total_events"] == 3
@@ -140,7 +144,7 @@ class TestEventTrackerPersistence:
         assert tracker.pending_count == 2
 
         # Force combined overflow branch (> max_buffer) during failed flush
-        tracker2 = EventTracker(failing_factory, batch_size=10, max_buffer=2)
+        tracker2 = EventTracker(failing_factory, batch_size=2, max_buffer=2)
         ts = now_msk_naive()
         tracker2._buffer = [
             {"user_id": 1, "event_type": "b", "feature": "f", "action": "a1", "meta_json": None, "created_at": ts},

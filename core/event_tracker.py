@@ -210,7 +210,7 @@ def track_event(
     meta: dict[str, Any] | None = None,
 ) -> None:
     """Безопасный хелпер для записи доменных событий из хендлеров и middleware."""
-    if not user_id or user_id <= 0:
+    if not isinstance(user_id, int) or isinstance(user_id, bool) or user_id <= 0:
         return
     tracker: Any
     if isinstance(source, EventTracker):
@@ -255,25 +255,19 @@ async def get_event_analytics(session_factory: Any, days: int = 7) -> dict[str, 
 
         dau_1d = int(
             await session.scalar(
-                select(func.count(func.distinct(UserEvent.user_id))).where(
-                    UserEvent.created_at >= now - timedelta(days=1)
-                )
+                select(func.count(func.distinct(UserEvent.user_id))).where(UserEvent.created_at >= now - timedelta(days=1))
             )
             or 0
         )
         wau_7d = int(
             await session.scalar(
-                select(func.count(func.distinct(UserEvent.user_id))).where(
-                    UserEvent.created_at >= now - timedelta(days=7)
-                )
+                select(func.count(func.distinct(UserEvent.user_id))).where(UserEvent.created_at >= now - timedelta(days=7))
             )
             or 0
         )
         mau_30d = int(
             await session.scalar(
-                select(func.count(func.distinct(UserEvent.user_id))).where(
-                    UserEvent.created_at >= now - timedelta(days=30)
-                )
+                select(func.count(func.distinct(UserEvent.user_id))).where(UserEvent.created_at >= now - timedelta(days=30))
             )
             or 0
         )
