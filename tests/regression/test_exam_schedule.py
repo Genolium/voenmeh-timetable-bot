@@ -907,6 +907,13 @@ class TestManagerAndSchedulerSession:
                             "teacher": "Шишкин А.А.",
                             "room": "101",
                         },
+                        {
+                            "date_iso": "2027-01-19",
+                            "shift": "утро",
+                            "subject": "ЧУЖОЙ ЭКЗ",
+                            "teacher": "Петров П.П.",
+                            "room": "202",
+                        },
                     ]
                 },
                 "О735Б": {
