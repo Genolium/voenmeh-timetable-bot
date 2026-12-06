@@ -634,6 +634,18 @@ def generate_reminder_text(
         header_fmt = i18n.get("reminder_header_first", lang)
         text = header_fmt.format(text=chosen_greeting)
 
+    elif reminder_type == "exam" and lesson:
+        exam_phrases = i18n.get("reminder_exam", lang)
+        if not isinstance(exam_phrases, list):
+            exam_phrases = ["Exam in {minutes} minutes!"]
+
+        chosen_phrase = random.choice(exam_phrases)
+        if "{minutes}" in chosen_phrase:
+            chosen_phrase = chosen_phrase.format(minutes=reminder_time_minutes)
+
+        header_fmt = i18n.get("reminder_header_exam", lang)
+        text = header_fmt.format(text=chosen_phrase)
+
     elif reminder_type == "break" and lesson:
         next_lesson_time = esc(str(lesson.get("time") or "N/A").split("-")[0].strip())
 

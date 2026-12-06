@@ -287,9 +287,14 @@
         "今天就到这里！您可以休息了。",
         "上学日结束。晚上愉快！"
     ],
+    "reminder_exam": [
+        "距离考试还有 {minutes} 分钟，保持冷静！",
+        "考试将在 {minutes} 分钟后开始，祝您顺利！"
+    ],
     "reminder_break_long_fmt": "长休息 {duration} 分钟，直到 {next_time}。 {advice}",
     "reminder_break_medium_fmt": "休息 {duration} 分钟，直到 {next_time}。 {advice}",
     "reminder_header_first": "🔔 <b>{text}</b>\n\n",
+    "reminder_header_exam": "🎓 <b>{text}</b>\n\n",
     "reminder_header_break": "✅ <b>课程结束！</b>\n{text}\n\n☕️ <b>下节课:</b>\n",
     "reminder_header_final": "🎉 <b>{text}</b>",
     "fmt_teacher_with": "<i>与 {teachers}</i>",

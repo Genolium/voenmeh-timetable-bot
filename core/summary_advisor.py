@@ -109,6 +109,30 @@ def build_schedule_briefing(
     lang: str = "ru",
 ) -> str:
     """Формирует компактный брифинг учебной нагрузки дня."""
+    if lessons and any(lesson.get("is_exam") for lesson in lessons):
+        exam_items = [lesson for lesson in lessons if lesson.get("is_exam")]
+        exam_stats = analyze_lessons_window(exam_items)
+        cnt = len(exam_items)
+        first_start = exam_stats["first_start"]
+        if lang == "en":
+            unit = "exam" if cnt == 1 else "exams"
+            time_part = f" · starts at {first_start}" if first_start else ""
+            tail = " <i>(good luck!)</i>" if user_type != "teacher" else ""
+            return f"🎓 <b>{cnt} {unit}</b>{time_part}{tail}"
+        if lang == "zh":
+            time_part = f" · {first_start} 开始" if first_start else ""
+            tail = " <i>(祝考试顺利！)</i>" if user_type != "teacher" else ""
+            return f"🎓 <b>{cnt} 场考试</b>{time_part}{tail}"
+        mod10, mod100 = cnt % 10, cnt % 100
+        unit = (
+            "экзамен"
+            if mod10 == 1 and mod100 != 11
+            else ("экзамена" if 2 <= mod10 <= 4 and not (12 <= mod100 <= 14) else "экзаменов")
+        )
+        time_part = f" · начало в {first_start}" if first_start else ""
+        tail = " <i>(ни пуха ни пера!)</i>" if user_type != "teacher" else ""
+        return f"🎓 <b>{cnt} {unit}</b>{time_part}{tail}"
+
     stats = analyze_lessons_window(lessons)
     count = stats["count"]
     if count <= 0 or not stats["first_start"]:
