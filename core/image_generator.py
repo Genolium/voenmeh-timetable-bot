@@ -78,6 +78,70 @@ def _background_path(key: str) -> Path | None:
 _template_cache: Any = None
 _template_mtime: float | None = None
 
+
+def _load_schedule_template() -> Any:
+    """Загружает и кэширует HTML-шаблон расписания по mtime."""
+    global _template_cache, _template_mtime
+    project_root = Path(__file__).resolve().parent.parent
+    templates_dir = project_root / "templates"
+    template_path = templates_dir / "schedule_template.html"
+    try:
+        current_mtime: float | None = template_path.stat().st_mtime
+    except Exception:
+        current_mtime = None
+
+    if _template_cache is None or (
+        _template_mtime is not None and current_mtime is not None and current_mtime != _template_mtime
+    ):
+        env = Environment(
+            loader=FileSystemLoader(str(templates_dir)),
+            autoescape=select_autoescape(),
+        )
+        _template_cache = env.get_template("schedule_template.html")
+        _template_mtime = current_mtime
+    return _template_cache
+
+
+def _get_bg_image_data(theme: Optional[str], slug: str) -> str:
+    """Возвращает base64 data URI фонового изображения для темы и типа недели."""
+    from base64 import b64encode
+
+    from core.themes import get_theme_meta
+
+    meta = get_theme_meta(theme)
+    base_key = meta.bg_image_key or meta.id
+    if base_key == "standard":
+        target_key = "orange" if slug == "odd" else "purple"
+    else:
+        week_bg_key = f"{base_key}_{slug}"
+        target_key = week_bg_key if _background_path(week_bg_key) is not None else base_key
+
+    if target_key in _bg_images_cache:
+        return _bg_images_cache[target_key]
+
+    path = _background_path(target_key)
+    if path is None:
+        _bg_images_cache[target_key] = ""
+        return ""
+
+    try:
+        mime = "image/jpeg" if path.suffix == ".jpg" else "image/png"
+        encoded = f"data:{mime};base64,{b64encode(path.read_bytes()).decode()}"
+    except Exception:
+        return ""
+    _bg_images_cache[target_key] = encoded
+    return encoded
+
+
+def _resolve_fonts(lang: str) -> tuple[str, str]:
+    if lang == "zh":
+        return (
+            "'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif",
+            "'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif",
+        )
+    return "'Segoe UI', sans-serif", "'Saira', sans-serif"
+
+
 # Параметры пула (настраиваются через ENV)
 _POOL_MAX_PAGES = int(os.getenv("IMAGE_BROWSER_MAX_PAGES", "60"))  # Перезапуск после N страниц
 _POOL_MAX_AGE_SEC = int(os.getenv("IMAGE_BROWSER_MAX_AGE_SEC", "900"))  # …или после T секунд
@@ -185,134 +249,19 @@ def _prepare_days(schedule_data: dict, lang: str = "ru") -> List[dict]:
     return prepared
 
 
-async def generate_schedule_image(
-    schedule_data: dict,
-    week_type: str,
-    group: str,
+async def _render_html_to_png(
+    html: str,
+    label: str,
     output_path: str,
     viewport_size: Optional[Dict[str, int]] = None,
-    user_theme: Optional[str] = None,
-    lang: str = "ru",
-    week_key: Optional[str] = None,
 ) -> bool:
-    """
-    Создает широкоформатное изображение расписания, рендеря HTML в headless-браузере.
-
-    Стратегия, решающая проблему "вытянутой картинки":
-    1. Принудительно задается ШИРОКИЙ viewport (окно браузера).
-    2. В этом широком окне рендерится HTML, и его двухколоночная сетка занимает правильное место.
-    3. Измеряется РЕАЛЬНАЯ высота, которую занял контент.
-    4. Высота viewport подгоняется под измеренную высоту.
-    5. Делается скриншот, который получается широким и с правильной высотой.
-    """
+    """Рендерит готовый HTML в PNG через persistent Playwright-пул текущего event loop."""
     try:
-        # --- ШАГ 1: Рендеринг HTML по шаблону ---
-        print_progress_bar(1, 5, f"Генерация {group}", "Подготовка шаблона")
-
-        global _template_cache, _bg_images_cache, _template_mtime
-        project_root = Path(__file__).resolve().parent.parent
-        templates_dir = project_root / "templates"
-        template_path = templates_dir / "schedule_template.html"
-        try:
-            current_mtime = template_path.stat().st_mtime
-        except Exception:
-            current_mtime = None
-
-        # Перезагружаем шаблон, если он не загружен или изменился на диске
-        if _template_cache is None or (
-            _template_mtime is not None and current_mtime is not None and current_mtime != _template_mtime
-        ):
-            env = Environment(
-                loader=FileSystemLoader(str(templates_dir)),
-                autoescape=select_autoescape(),
-            )
-            _template_cache = env.get_template("schedule_template.html")
-            _template_mtime = current_mtime
-
-        week_slug = resolve_week_slug(week_type, week_key)
-
-        def _get_bg_image_data(theme: Optional[str], slug: str) -> str:
-            from base64 import b64encode
-
-            from core.themes import get_theme_meta
-
-            meta = get_theme_meta(theme)
-            base_key = meta.bg_image_key or meta.id
-            if base_key == "standard":
-                target_key = "orange" if slug == "odd" else "purple"
-            else:
-                week_key = f"{base_key}_{slug}"
-                if _background_path(week_key) is not None:
-                    target_key = week_key
-                else:
-                    target_key = base_key
-
-            if target_key in _bg_images_cache:
-                return _bg_images_cache[target_key]
-
-            path = _background_path(target_key)
-            if path is None:
-                _bg_images_cache[target_key] = ""
-                return ""
-
-            try:
-                mime = "image/jpeg" if path.suffix == ".jpg" else "image/png"
-                encoded = f"data:{mime};base64,{b64encode(path.read_bytes()).decode()}"
-            except Exception:
-                return ""
-            _bg_images_cache[target_key] = encoded
-            return encoded
-
-        bg_image_data = _get_bg_image_data(user_theme, week_slug)
-
-        # Prepare I18n strings
-        # Use provided lang or default to 'ru'
-        current_lang = lang if lang else "ru"
-
-        i18n_week_type = i18n.get("week_odd" if week_slug == "odd" else "week_even", current_lang)
-        i18n_schedule_title = i18n.get("image_schedule_header", current_lang)
-        i18n_credits = i18n.get("image_credits", current_lang)
-        i18n_first_lesson = i18n.get("image_first_lesson", current_lang)
-        i18n_no_lessons = i18n.get("image_no_lessons", current_lang)
-
-        # Font selection logic
-        if current_lang == "zh":
-            # Use Noto Sans CJK SC (system installed) for Chinese
-            font_family_body = "'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif"
-            font_family_header = "'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif"
-        else:
-            # Default fonts (loaded from assets)
-            font_family_body = "'Segoe UI', sans-serif"
-            font_family_header = "'Saira', sans-serif"
-
-        from core.themes import get_theme_meta
-
-        safe_theme = get_theme_meta(user_theme).id
-
-        html = _template_cache.render(
-            week_type=week_type,
-            week_slug=week_slug,
-            group=group,
-            schedule_days=_prepare_days(schedule_data, lang=current_lang),
-            bg_image=bg_image_data,
-            assets_base=(project_root / "assets").as_uri(),
-            user_theme=safe_theme,
-            lang=current_lang,
-            i18n_week_type=i18n_week_type,
-            i18n_schedule_title=i18n_schedule_title,
-            i18n_credits=i18n_credits,
-            i18n_first_lesson=i18n_first_lesson,
-            i18n_no_lessons=i18n_no_lessons,
-            font_family_body=font_family_body,
-            font_family_header=font_family_header,
-        )
-
-        global async_playwright
         if async_playwright is None:
             logging.error("Playwright не инициализирован")
             return False
         # --- ШАГ 2: Получаем/держим persistent-браузер для текущего event loop ---
-        print_progress_bar(2, 5, f"Генерация {group}", "Запуск браузера")
+        print_progress_bar(2, 5, f"Генерация {label}", "Запуск браузера")
 
         # Состояние пула привязано к текущему event loop
         loop = asyncio.get_running_loop()
@@ -477,7 +426,7 @@ async def generate_schedule_image(
 
                         await page.set_viewport_size({"width": initial_width, "height": initial_height})
 
-                        print_progress_bar(3, 5, f"Генерация {group}", "Загрузка контента")
+                        print_progress_bar(3, 5, f"Генерация {label}", "Загрузка контента")
 
                         await page.set_content(html, timeout=30000)
                         await page.wait_for_load_state("domcontentloaded", timeout=15000)
@@ -534,7 +483,7 @@ async def generate_schedule_image(
                         )
                         logging.info(f"Elements loaded: {elements_loaded}")
 
-                        print_progress_bar(4, 5, f"Генерация {group}", "Скриншот")
+                        print_progress_bar(4, 5, f"Генерация {label}", "Скриншот")
                         await page.screenshot(
                             path=output_path,
                             full_page=False,
@@ -542,7 +491,7 @@ async def generate_schedule_image(
                             timeout=60000,
                         )
 
-                        print_progress_bar(5, 5, f"Генерация {group}", "Готово")
+                        print_progress_bar(5, 5, f"Генерация {label}", "Готово")
                         async with state.lock:
                             state.pages_made += 1
                         return True
@@ -577,7 +526,7 @@ async def generate_schedule_image(
                                 page.set_default_navigation_timeout(60000)
 
                 # Сюда попадаем только после неудачи генерации.
-                logging.error(f"Генерация для {group} не удалась: {last_error}")
+                logging.error(f"Генерация для {label} не удалась: {last_error}")
                 return False
             finally:
                 state.active_pages = max(0, state.active_pages - 1)
@@ -589,6 +538,103 @@ async def generate_schedule_image(
     except Exception as e:
         logging.error(f"Ошибка при генерации изображения: {e}")
         return False
+
+
+async def generate_schedule_image(
+    schedule_data: dict,
+    week_type: str,
+    group: str,
+    output_path: str,
+    viewport_size: Optional[Dict[str, int]] = None,
+    user_theme: Optional[str] = None,
+    lang: str = "ru",
+    week_key: Optional[str] = None,
+) -> bool:
+    """Создает широкоформатное изображение расписания недели через headless Chromium."""
+    try:
+        print_progress_bar(1, 5, f"Генерация {group}", "Подготовка шаблона")
+        template = _load_schedule_template()
+        week_slug = resolve_week_slug(week_type, week_key)
+        current_lang = lang if lang else "ru"
+        font_family_body, font_family_header = _resolve_fonts(current_lang)
+
+        from core.themes import get_theme_meta
+
+        safe_theme = get_theme_meta(user_theme).id
+        project_root = Path(__file__).resolve().parent.parent
+        html = template.render(
+            week_type=week_type,
+            week_slug=week_slug,
+            group=group,
+            schedule_days=_prepare_days(schedule_data, lang=current_lang),
+            bg_image=_get_bg_image_data(user_theme, week_slug),
+            assets_base=(project_root / "assets").as_uri(),
+            user_theme=safe_theme,
+            lang=current_lang,
+            i18n_week_type=i18n.get("week_odd" if week_slug == "odd" else "week_even", current_lang),
+            i18n_schedule_title=i18n.get("image_schedule_header", current_lang),
+            i18n_credits=i18n.get("image_credits", current_lang),
+            i18n_first_lesson=i18n.get("image_first_lesson", current_lang),
+            i18n_no_lessons=i18n.get("image_no_lessons", current_lang),
+            font_family_body=font_family_body,
+            font_family_header=font_family_header,
+        )
+    except Exception as e:
+        logging.error(f"Ошибка при генерации изображения: {e}")
+        return False
+
+    return await _render_html_to_png(html, group, output_path, viewport_size=viewport_size)
+
+
+async def generate_exam_schedule_image(
+    group: str,
+    group_entry: Dict[str, Any],
+    output_path: str,
+    *,
+    viewport_size: Optional[Dict[str, int]] = None,
+    user_theme: Optional[str] = None,
+    lang: str = "ru",
+) -> bool:
+    """Создает персонализированное изображение расписания экзаменов в теме пользователя."""
+    try:
+        from core.exam_schedule import build_exam_image_context
+        from core.themes import get_theme_meta
+
+        template = _load_schedule_template()
+        current_lang = lang if lang else "ru"
+        safe_theme = get_theme_meta(user_theme).id
+        week_slug = "even" if safe_theme == "orbit" else "odd"
+        font_family_body, _ = _resolve_fonts(current_lang)
+        font_family_header = font_family_body if current_lang == "zh" else "'Segoe UI', sans-serif"
+        exam_ctx = build_exam_image_context(group, group_entry, lang=current_lang)
+        project_root = Path(__file__).resolve().parent.parent
+
+        html = template.render(
+            is_exam_mode=True,
+            week_slug=week_slug,
+            group=exam_ctx["group"],
+            exams=exam_ctx["exams"],
+            exam_show_summary=exam_ctx["show_summary"],
+            exam_compact_grid=exam_ctx["compact_grid"],
+            exam_summary_count_label=exam_ctx["summary_count_label"],
+            exam_session_period_label=exam_ctx["session_period_label"],
+            exam_header_title=exam_ctx["header_title"],
+            exam_session_subtitle=exam_ctx["session_subtitle"],
+            exam_eyebrow=exam_ctx["eyebrow"],
+            exam_good_luck=exam_ctx["good_luck"],
+            bg_image=_get_bg_image_data(safe_theme, week_slug),
+            assets_base=(project_root / "assets").as_uri(),
+            user_theme=safe_theme,
+            lang=current_lang,
+            i18n_credits=i18n.get("image_credits", current_lang),
+            font_family_body=font_family_body,
+            font_family_header=font_family_header,
+        )
+    except Exception as e:
+        logging.error(f"Ошибка при генерации изображения экзаменов: {e}")
+        return False
+
+    return await _render_html_to_png(html, f"EXAMS {group}", output_path, viewport_size=viewport_size)
 
 
 async def shutdown_image_generator():

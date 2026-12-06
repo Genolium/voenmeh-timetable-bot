@@ -421,5 +421,14 @@
     "share_group_message": "📤 <b>Share schedule for group {group}</b>\n\nTap the button below to forward the link to your group chat — classmates can open it in 1 tap:\n<code>{link}</code>",
     "invited_group_title": "🎓 <b>Schedule for group {group}</b>\n\nYou opened a group invite link. Confirm to open the schedule right away and receive class reminders:",
     "btn_confirm_invited_group": "✅ Yes, my group is {group}",
-    "btn_choose_other_group": "🔍 Choose another group"
+    "btn_choose_other_group": "🔍 Choose another group",
+    "btn_exams": "🎓 Exams",
+    "share_exam_invite_text": "Exam schedule for group {group} is in the bot 👇 Open in 1 tap instead of digging through Excel",
+    "session_no_exams_today": "🎓 Exam session is underway — no exams today.\nTap «🎓 Exams» to view all exam dates.",
+    "exams_not_found_group": "ℹ️ Exam schedule for group {group} was not found yet.\nCheck manually: https://voenmeh.ru/obrazovanie/exam/",
+    "exams_generating_notice": "🎨 Generating exam card in your theme...",
+    "image_exams_header": "Exams",
+    "image_exams_session": "Winter session",
+    "image_exams_eyebrow": "Winter session 2026/27",
+    "image_exams_good_luck": "Good luck with exams!"
 }

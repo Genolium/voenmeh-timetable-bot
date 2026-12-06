@@ -36,6 +36,7 @@ from core.config import (
     news_channel_url,
 )
 from core.event_tracker import track_event
+from core.exam_schedule import build_exam_share_url, format_group_exam_schedule
 from core.i18n import i18n
 from core.ics_exporter import build_ics_filename, collect_target_weeks, generate_schedule_ics
 from core.image_cache_manager import ImageCacheManager
@@ -302,6 +303,7 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
 
     has_lessons = bool(day_info.get("lessons"))
     is_error = bool(day_info and day_info.get("error"))
+    is_session_period = bool(isinstance(day_info, dict) and day_info.get("is_session_period"))
     # Выбираем форматтер: для преподавателя показываем группы вместо ФИО
     schedule_text = ""
     empty_caption = ""
@@ -325,7 +327,8 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
         week_info = f"\n{_('fmt_week', number=week_number)}" if week_number else ""
         safe_group_html = html.escape(str(group), quote=False)
         subject_line = f"🎓 <b>{safe_group_html}</b>" if is_group_target else f"🧑‍🏫 <b>{safe_group_html}</b>"
-        empty_caption = f"🗓 <b>{date_str} · {day_name}</b>{week_suffix}{week_info}\n{subject_line}"
+        session_note = f"\n\n{_('session_no_exams_today')}" if is_session_period else ""
+        empty_caption = f"🗓 <b>{date_str} · {day_name}</b>{week_suffix}{week_info}\n{subject_line}{session_note}"
 
     today = datetime.now(MOSCOW_TZ).date()
     if current_date == today:
@@ -366,6 +369,9 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
         "btn_text_week": _("btn_text_week"),
         "btn_export_ics": _("btn_export_ics"),
         "btn_customize": _("btn_customize"),
+        "btn_exams": _("btn_exams"),
+        "show_exams_btn": bool(is_group_target and is_shareable_group(str(group))),
+        "show_session_exams": bool(is_session_period and is_group_target and is_shareable_group(str(group))),
         "btn_share_group": _("btn_share_group"),
         "show_share_group": bool(is_group_target and is_shareable_group(str(group))),
         "btn_back": _("btn_back"),
@@ -1238,6 +1244,65 @@ async def on_share_group_click(callback: CallbackQuery, button: Button, manager:
     await cb_msg.answer(text, reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
 
 
+async def on_exams_click(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    """Отправляет персонализированную карточку экзаменов в теме пользователя (или текстом в fallback)."""
+    from bot.tasks import send_exam_card_task
+
+    ctx = manager.current_context()
+    group = str(ctx.dialog_data.get(DialogDataKeys.GROUP) or "").strip()
+    user_data_manager = manager.middleware_data.get("user_data_manager")
+    user_id = callback.from_user.id if callback.from_user else None
+    lang = await user_data_manager.get_user_language(user_id) if user_data_manager and user_id else "ru"
+    manager_obj: Any = manager.middleware_data.get("manager")
+
+    exam_data: dict[str, Any] | None = None
+    if manager_obj and hasattr(manager_obj, "get_exam_schedule"):
+        exam_data = await manager_obj.get_exam_schedule()
+
+    entry = (exam_data or {}).get("groups", {}).get(group.upper()) if isinstance(exam_data, dict) else None
+    has_exams = bool(entry and entry.get("exams"))
+    track_event(
+        manager.middleware_data,
+        user_id,
+        "domain",
+        "exams",
+        "exams_viewed",
+        {"group": group.upper(), "found": has_exams},
+    )
+    if not has_exams:
+        await callback.answer()
+        cb_msg: Any = callback.message
+        await cb_msg.answer(
+            i18n.get("exams_not_found_group", lang=lang, group=html.escape(group.upper() or "N/A")),
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+        return
+
+    share_btn = InlineKeyboardButton(
+        text=i18n.get("btn_share_group", lang=lang),
+        url=build_exam_share_url(group, lang=lang),
+    )
+    markup = InlineKeyboardMarkup(inline_keyboard=[[share_btn]])
+    if user_id:
+        user_theme = await user_data_manager.get_user_theme(user_id) if user_data_manager else "standard"
+        await callback.answer(i18n.get("exams_generating_notice", lang=lang))
+        send_exam_card_task.send(
+            user_id,
+            group.upper(),
+            user_theme or "standard",
+            lang,
+            False,
+            markup.model_dump_json(),
+        )
+        return
+
+    await callback.answer()
+    cb_msg = callback.message
+    text = format_group_exam_schedule(group, entry, lang=lang, for_broadcast=False)
+    await cb_msg.answer(text, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
+
+
 def _when_has_lessons(data: dict, widget: object, manager: object) -> bool:
     return bool(data.get("has_lessons"))
 
@@ -1260,6 +1325,14 @@ def _when_show_gost_report(data: dict, widget: object, manager: object) -> bool:
 
 def _when_show_share_group(data: dict, widget: object, manager: object) -> bool:
     return bool(data.get("show_share_group"))
+
+
+def _when_show_exams_btn(data: dict, widget: object, manager: object) -> bool:
+    return bool(data.get("show_exams_btn"))
+
+
+def _when_show_session_exams(data: dict, widget: object, manager: object) -> bool:
+    return bool(data.get("show_session_exams"))
 
 
 async def on_news_clicked(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
@@ -1348,6 +1421,14 @@ schedul_dialog_windows = [
             ),
         ),
         Row(
+            Button(
+                Format("{btn_exams}"),
+                id="session_exams_btn",
+                on_click=on_exams_click,
+            ),
+            when=_when_show_session_exams,
+        ),
+        Row(
             Url(
                 Format("{btn_gost_report}"),
                 Format("{gost_report_url}"),
@@ -1376,6 +1457,12 @@ schedul_dialog_windows = [
     Window(
         Format("{more_title}"),
         Column(
+            Button(
+                Format("{btn_exams}"),
+                id="show_exams_btn",
+                on_click=on_exams_click,
+                when=_when_show_exams_btn,
+            ),
             Button(
                 Format("{btn_text_week}"),
                 id="week_as_text",

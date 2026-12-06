@@ -57,6 +57,15 @@ def _resolve_dates(
     return fall, spring
 
 
+def resolve_semester_dates(
+    target: date,
+    fall_start: date | None = None,
+    spring_start: date | None = None,
+) -> tuple[date, date]:
+    """Public helper returning resolved (fall_start, spring_start) for target's academic year."""
+    return _resolve_dates(target, fall_start, spring_start)
+
+
 def get_semester_info(
     target: date,
     fall_start: date | None = None,
