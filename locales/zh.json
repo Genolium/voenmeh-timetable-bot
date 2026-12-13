@@ -438,5 +438,19 @@
     "referral_reward_gost": "🏆 <b>已有 3 位同学通过你的链接加入！</b>\n\n🎁 你已解锁 @auditorium_404_bot 的 <b>+1 份免费 GOST 7.32 实验报告</b>，点击下方领取：",
     "evening_theme_teaser": "🎨 看腻了默认样式？试试 <b>27 款个性化主题</b>：<i>⚙️ 更多 → 🎨 主题</i>。",
     "drip_day2_search": "💡 <b>小技巧：</b>无需打开搜索菜单，直接在聊天中发送教师姓氏、班级号或教室号即可秒出结果。",
-    "drip_day4_themes": "🎨 <b>打造专属课表！</b>\n84% 的同学在打开 <i>⚙️ 更多 → 🎨 主题</i> 后立刻更换了主题。在 <i>⚙️ 更多 → 🎁 奖励与排行</i> 邀请 1 位同学即可免费解锁全部 27 款主题。"
+    "drip_day4_themes": "🎨 <b>打造专属课表！</b>\n84% 的同学在打开 <i>⚙️ 更多 → 🎨 主题</i> 后立刻更换了主题。在 <i>⚙️ 更多 → 🎁 奖励与排行</i> 邀请 1 位同学即可免费解锁全部 27 款主题。",
+    "theme_cat_secret": "🗝 隐藏",
+    "theme_voenmeh_gold_name": "Voenmeh 黑金",
+    "theme_voenmeh_gold_desc": "尊享黑金渐变风格",
+    "theme_aurora_name": "极光之夜",
+    "theme_aurora_desc": "青绿与紫罗兰极光",
+    "theme_cosmos_404_name": "Cosmos 404",
+    "theme_cosmos_404_desc": "考季征服者霓虹星空",
+    "theme_of_week_fmt": "⭐ 本周推荐主题：<b>{theme}</b>",
+    "share_wrapped_text": "{group} 班级的 Voenmeh Wrapped 2026 学期总结 👇 一键生成你的卡片！",
+    "wrapped_deeplink_hint": "✨ <b>Voenmeh Wrapped 2026</b> 已就绪：点击 <i>⚙️ 更多 → ✨ 学期总结</i> 查看！",
+    "btn_wrapped": "✨ 学期总结",
+    "btn_share_wrapped": "📤 分享学期总结",
+    "btn_inline_share": "💬 发送到聊天",
+    "wrapped_generating_notice": "✨ 正在生成您的 Voenmeh Wrapped 2026 卡片，请稍候几秒！"
 }

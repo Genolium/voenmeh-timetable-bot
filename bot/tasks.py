@@ -897,6 +897,174 @@ def send_exam_card_task(
     )
 
 
+async def _ensure_wrapped_card_file(
+    group: str,
+    stats: Dict[str, Any],
+    safe_theme: str,
+    safe_lang: str,
+    cache_key: str,
+) -> Path | None:
+    """Рендерит и сжимает карточку Voenmeh Wrapped (при отсутствии готового файла в кэше)."""
+    import uuid
+
+    from bot.utils.image_compression import get_telegram_safe_image_path
+    from core.image_cache_manager import sanitize_cache_key
+    from core.image_generator import generate_wrapped_image
+
+    gen_dir = (MEDIA_PATH / "generated").resolve()
+    gen_dir.mkdir(parents=True, exist_ok=True)
+    safe_key = sanitize_cache_key(cache_key)
+    raw_path = (gen_dir / f"{safe_key}.png").resolve()
+    async with _get_exam_card_lock(safe_key):
+        if not raw_path.exists() or raw_path.stat().st_size == 0:
+            tmp_path = (gen_dir / f"{safe_key}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp.png").resolve()
+            try:
+                ok = await generate_wrapped_image(
+                    stats=stats,
+                    output_path=str(tmp_path),
+                    user_theme=safe_theme,
+                    lang=safe_lang,
+                )
+                if ok and tmp_path.exists() and tmp_path.stat().st_size > 0:
+                    os.replace(tmp_path, raw_path)
+                else:
+                    return None
+            finally:
+                tmp_path.unlink(missing_ok=True)
+        return Path(get_telegram_safe_image_path(str(raw_path)))
+
+
+async def _send_wrapped_card(
+    user_id: int,
+    group: str,
+    user_theme: str = "standard",
+    lang: str = "ru",
+    group_users_count: int = 0,
+    group_rank: int = 0,
+    passed_exams_count: int = 0,
+) -> None:
+    """Отправляет карточку Voenmeh Wrapped в теме пользователя (с кэшем file_id)."""
+    from core.bot_identity import build_wrapped_share_url
+    from core.exam_schedule import load_exam_schedule
+    from core.i18n import i18n
+    from core.image_cache_manager import sanitize_group_key
+    from core.manager import TimetableManager
+    from core.themes import get_theme_meta
+    from core.wrapped import compute_wrapped_hash, compute_wrapped_stats, format_wrapped_caption
+
+    r = get_redis_client(decode_responses=True)
+    try:
+        tm = await TimetableManager.create(r)
+        group_up = str(group or "").strip().upper()
+        group_schedule = (tm._schedules or {}).get(group_up) if tm else None
+        if not group_schedule:
+            log.info(f"No schedule found for wrapped {group_up}, skipping for {user_id}")
+            return
+
+        exam_data = await load_exam_schedule(r)
+        exam_entry = ((exam_data or {}).get("groups") or {}).get(group_up)
+        stats = compute_wrapped_stats(
+            group_up,
+            group_schedule,
+            exam_entry,
+            group_users_count=group_users_count,
+            group_rank=group_rank,
+            passed_exams_count=passed_exams_count,
+        )
+        safe_lang = lang if lang in ("ru", "en", "zh") else "ru"
+        safe_theme = get_theme_meta(user_theme).id
+        caption = format_wrapped_caption(stats, lang=safe_lang)
+        w_hash = compute_wrapped_hash(stats)
+
+        markup = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text=i18n.get("btn_share_wrapped", lang=safe_lang),
+                        url=build_wrapped_share_url(group_up, lang=safe_lang),
+                    ),
+                    InlineKeyboardButton(
+                        text=i18n.get("btn_inline_share", lang=safe_lang),
+                        switch_inline_query=group_up,
+                    ),
+                ]
+            ]
+        )
+        photo_kwargs: Dict[str, Any] = {
+            "caption": caption,
+            "parse_mode": "HTML",
+            "reply_markup": markup,
+        }
+        cache_key = f"WRAPPED_{sanitize_group_key(group_up)}_{safe_theme}_{safe_lang}_{w_hash}"
+        file_id_key = f"wrapped:file_id:v1:{cache_key}"
+
+        bot = await get_worker_bot()
+        try:
+            cached_file_id = await r.get(file_id_key)
+        except Exception:
+            cached_file_id = None
+
+        if cached_file_id:
+            status, _ = await _deliver_exam_photo(bot, user_id, str(cached_file_id), photo_kwargs, "", markup)
+            if status in {"ok", "blocked", "timeout"}:
+                return
+            try:
+                await r.delete(file_id_key)
+            except Exception:
+                pass
+
+        try:
+            send_path = await _ensure_wrapped_card_file(group_up, stats, safe_theme, safe_lang, cache_key)
+        except Exception as exc:
+            log.warning(f"Wrapped card generation error for {group_up}: {exc}")
+            send_path = None
+
+        if send_path is None:
+            await _send_message(user_id, caption, reply_markup_json=markup.model_dump_json())
+            return
+
+        status, msg = await _deliver_exam_photo(bot, user_id, FSInputFile(send_path), photo_kwargs, "", markup)
+        if status == "bad_request":
+            raise msg
+        if status == "ok":
+            photos = getattr(msg, "photo", None) or []
+            if photos:
+                try:
+                    await r.set(file_id_key, photos[-1].file_id, ex=14 * 86400)
+                except Exception:
+                    pass
+    finally:
+        try:
+            aclose = getattr(r, "aclose", None)
+            if aclose and asyncio.iscoroutinefunction(aclose):
+                await aclose()
+        except Exception:
+            pass
+
+
+@dramatiq.actor(queue_name="high_priority", max_retries=3, min_backoff=2000, time_limit=300000)
+def send_wrapped_card_task(
+    user_id: int,
+    group: str,
+    user_theme: str = "standard",
+    lang: str = "ru",
+    group_users_count: int = 0,
+    group_rank: int = 0,
+    passed_exams_count: int = 0,
+) -> None:
+    run_async(
+        _send_wrapped_card(
+            user_id,
+            group,
+            user_theme=user_theme,
+            lang=lang,
+            group_users_count=group_users_count,
+            group_rank=group_rank,
+            passed_exams_count=passed_exams_count,
+        )
+    )
+
+
 @dramatiq.actor(
     queue_name="medium_priority", max_retries=5, min_backoff=1000, time_limit=600000
 )  # 10 мин (больше на случай задержек сети)

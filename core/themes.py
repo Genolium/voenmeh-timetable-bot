@@ -4,7 +4,10 @@
 """
 
 from dataclasses import dataclass
+from datetime import date, datetime
 from typing import Dict, List, Optional
+
+from core.config import MOSCOW_TZ
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +25,8 @@ class ThemeMeta:
     bg_image_key: Optional[str] = None  # Для растровых тем: white, dark, coffee, official, ...
     category: str = "base"
     is_new: bool = False
+    is_secret: bool = False
+    unlock_rule: Optional[str] = None
 
 
 DEFAULT_THEME: str = "standard"
@@ -33,6 +38,7 @@ THEME_CATEGORIES: tuple[ThemeCategoryMeta, ...] = (
     ThemeCategoryMeta(id="tech", name_key="theme_cat_tech"),
     ThemeCategoryMeta(id="base", name_key="theme_cat_base"),
     ThemeCategoryMeta(id="cozy", name_key="theme_cat_cozy"),
+    ThemeCategoryMeta(id="secret", name_key="theme_cat_secret"),
 )
 
 THEME_CATEGORY_BY_ID: Dict[str, ThemeCategoryMeta] = {c.id: c for c in THEME_CATEGORIES}
@@ -264,9 +270,51 @@ THEMES: tuple[ThemeMeta, ...] = (
         category="cozy",
         is_new=True,
     ),
+    # --- Секретная коллекция Исследователей (3 процедурные темы) ---
+    ThemeMeta(
+        id="voenmeh_gold",
+        name_key="theme_voenmeh_gold_name",
+        desc_key="theme_voenmeh_gold_desc",
+        is_procedural=True,
+        bg_image_key=None,
+        category="secret",
+        is_secret=True,
+        unlock_rule="ref_1",
+    ),
+    ThemeMeta(
+        id="aurora",
+        name_key="theme_aurora_name",
+        desc_key="theme_aurora_desc",
+        is_procedural=True,
+        bg_image_key=None,
+        category="secret",
+        is_secret=True,
+        unlock_rule="group_10",
+    ),
+    ThemeMeta(
+        id="cosmos_404",
+        name_key="theme_cosmos_404_name",
+        desc_key="theme_cosmos_404_desc",
+        is_procedural=True,
+        bg_image_key=None,
+        category="secret",
+        is_secret=True,
+        unlock_rule="exam_or_ref3",
+    ),
 )
 
 THEME_BY_ID: Dict[str, ThemeMeta] = {t.id: t for t in THEMES}
+
+THEME_OF_WEEK_ROTATION: tuple[str, ...] = (
+    "winter",
+    "orbit",
+    "sakura",
+    "dune",
+    "cyberpunk",
+    "frost",
+    "cherry",
+    "vice",
+)
 
 # Порядок популярности на проде (users.theme): новинки идут первыми,
 # далее существующие темы по убыванию реального использования.
@@ -352,3 +400,50 @@ def get_themes_by_category(category_id: Optional[str]) -> tuple[ThemeMeta, ...]:
 def get_themes_sorted() -> tuple[ThemeMeta, ...]:
     """Возвращает все темы (новинки первыми, затем по популярности)."""
     return tuple(sorted(THEMES, key=_theme_sort_key))
+
+
+def get_theme_of_the_week(today: date | None = None) -> ThemeMeta:
+    """Возвращает детерминированную «Тему недели» из основной ротации."""
+    d = today or datetime.now(MOSCOW_TZ).date()
+    iso_year, iso_week, _ = d.isocalendar()
+    idx = (iso_year * 53 + iso_week) % len(THEME_OF_WEEK_ROTATION)
+    return THEME_BY_ID[THEME_OF_WEEK_ROTATION[idx]]
+
+
+def is_secret_theme_unlocked(
+    theme_id: str,
+    *,
+    unlocked_all_themes: bool = False,
+    referral_count: int = 0,
+    group_count: int = 0,
+    passed_exams_count: int = 0,
+) -> bool:
+    """Проверяет, открыта ли секретная тема для пользователя."""
+    meta = get_theme_meta(theme_id)
+    if not meta.is_secret:
+        return True
+    if meta.unlock_rule == "ref_1":
+        return bool(unlocked_all_themes or referral_count >= 1)
+    if meta.unlock_rule == "group_10":
+        return bool(unlocked_all_themes or group_count >= 10)
+    if meta.unlock_rule == "exam_or_ref3":
+        return bool(passed_exams_count >= 1 or referral_count >= 3)
+    return bool(unlocked_all_themes)
+
+
+def get_secret_theme_unlock_hint(theme_id: str, lang: str = "ru") -> str:
+    """Возвращает короткую подсказку о способе разблокировки секретной темы."""
+    meta = get_theme_meta(theme_id)
+    hints_ru = {
+        "ref_1": "🔒 Открой тему, пригласив 1 друга по реферальной ссылке в «🎁 Бонусы и Топ».",
+        "group_10": "🔒 Открой тему, когда в твоей группе будет 10+ студентов в боте (или пригласи 1 друга).",
+        "exam_or_ref3": "🔒 Открой тему, отметив 1 сданный экзамен в трекере сессии или пригласив 3 друзей.",
+    }
+    hints_en = {
+        "ref_1": "🔒 Invite 1 friend via your referral link in Bonuses & Top to unlock this theme.",
+        "group_10": "🔒 Unlock when your group reaches 10+ students in the bot (or invite 1 friend).",
+        "exam_or_ref3": "🔒 Mark 1 passed exam in the session tracker or invite 3 friends to unlock.",
+    }
+    hints = hints_en if str(lang).startswith("en") else hints_ru
+    default_hint = hints_en["ref_1"] if str(lang).startswith("en") else hints_ru["ref_1"]
+    return hints.get(meta.unlock_rule or "", default_hint)

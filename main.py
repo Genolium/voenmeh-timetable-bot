@@ -49,7 +49,12 @@ from bot.scheduler import setup_scheduler
 from core.alert_webhook import run_alert_webhook_server
 
 # --- Импорты ядра ---
-from core.bot_identity import decode_group_deeplink_payload, decode_referral_deeplink_payload, set_bot_username
+from core.bot_identity import (
+    decode_group_deeplink_payload,
+    decode_referral_deeplink_payload,
+    decode_wrapped_deeplink_payload,
+    set_bot_username,
+)
 from core.business_alerts import start_business_monitoring
 from core.config import ADMIN_IDS, settings
 from core.event_tracker import EventTracker, sanitize_acq_source, track_event
@@ -197,12 +202,17 @@ async def start_command_handler(message: Message, dialog_manager: DialogManager,
         ref_info = (
             decode_referral_deeplink_payload(raw_start_args, known_groups) if raw_start_args.startswith("ref_") else None
         )
+        wrapped_group = (
+            decode_wrapped_deeplink_payload(raw_start_args, known_groups) if raw_start_args.startswith("wrap_") else None
+        )
         inviter_id = ref_info[0] if ref_info else None
         ref_group = ref_info[1] if ref_info else None
-        invited_group = invited_group or ref_group
+        invited_group = invited_group or ref_group or wrapped_group
 
         if inviter_id:
             clean_source = sanitize_acq_source(f"ref:{inviter_id}")
+        elif wrapped_group:
+            clean_source = sanitize_acq_source(f"wrap:{wrapped_group}")
         elif invited_group:
             clean_source = sanitize_acq_source(f"grp:{invited_group}")
         else:
@@ -262,15 +272,29 @@ async def start_command_handler(message: Message, dialog_manager: DialogManager,
 
         # Deep link приглашения группы: t.me/bot?start=grp_<payload>
         if invited_group:
-            track_event(
-                dialog_manager.middleware_data,
-                message.from_user.id,
-                "domain",
-                "share_group",
-                "deep_link_group_opened",
-                {"group": invited_group},
-            )
+            if wrapped_group:
+                track_event(
+                    dialog_manager.middleware_data,
+                    message.from_user.id,
+                    "domain",
+                    "wrapped",
+                    "deep_link_wrapped_opened",
+                    {"group": wrapped_group},
+                )
+            else:
+                track_event(
+                    dialog_manager.middleware_data,
+                    message.from_user.id,
+                    "domain",
+                    "share_group",
+                    "deep_link_group_opened",
+                    {"group": invited_group},
+                )
             saved_group = await user_data_manager.get_user_group(message.from_user.id)
+            if wrapped_group:
+                from core.i18n import i18n
+
+                await message.answer(i18n.get("wrapped_deeplink_hint", lang="ru"), parse_mode="HTML")
             if saved_group:
                 await dialog_manager.start(
                     Schedule.view,

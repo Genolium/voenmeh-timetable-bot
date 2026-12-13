@@ -34,6 +34,7 @@ from bot.tasks import (
     send_media_group_task,
     send_media_task,
     send_message_task,
+    send_wrapped_card_task,
 )
 from bot.text_formatters import generate_reminder_text
 from core.admin_reports import build_growth_virality_report
@@ -1761,6 +1762,87 @@ async def on_small_groups_confirm_send(callback: CallbackQuery, button: Button, 
     await manager.switch_to(Admin.menu)
 
 
+async def get_wrapped_broadcast_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[str, Any]:
+    """Готовит статус ручного запуска рассылки Voenmeh Wrapped 2026."""
+    udm = cast(UserDataManager | None, dialog_manager.middleware_data.get("user_data_manager"))
+    students = await udm.get_alive_students_with_group_theme_lang() if udm else []
+    groups_cnt = len({str(g).strip().upper() for _, g, _, _ in students if g})
+    text = (
+        "✨ <b>Рассылка Voenmeh Wrapped 2026</b>\n\n"
+        f"• Студентов с группой: <b>{len(students)}</b>\n"
+        f"• Уникальных групп: <b>{groups_cnt}</b>\n\n"
+        "<i>Каждому студенту уйдёт персональная карточка итогов семестра в его теме "
+        "с кнопкой «📤 Поделиться итогами». Сначала нажми «🧪 Тест себе»!</i>"
+    )
+    return {
+        "wrapped_status": text,
+        "has_wrapped_targets": len(students) > 0,
+        "matched_count": len(students),
+    }
+
+
+async def on_wrapped_test_self(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    """Отправляет админу тестовую карточку Voenmeh Wrapped 2026."""
+    udm = cast(UserDataManager | None, manager.middleware_data.get("user_data_manager"))
+    admin_id = callback.from_user.id
+    grp = (await udm.get_user_group(admin_id)) if udm else None
+    sample_group = str(grp or "О735Б").strip().upper()
+    theme = ((await udm.get_user_theme(admin_id)) if udm else None) or "standard"
+    lang = ((await udm.get_user_language(admin_id)) if udm else None) or "ru"
+    cnt, rank = 0, 0
+    if udm and hasattr(udm, "get_group_social_stats"):
+        gs = await udm.get_group_social_stats(sample_group)
+        if isinstance(gs, tuple) and len(gs) == 2:
+            cnt, rank = int(gs[0]), int(gs[1])
+    send_wrapped_card_task.send(admin_id, sample_group, theme, lang, cnt, rank, 0)
+    await callback.answer(f"🧪 Тест Wrapped для {sample_group} поставлен в очередь!")
+
+
+async def on_wrapped_confirm_send(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    """Запускает ручную массовую рассылку карточек Voenmeh Wrapped 2026."""
+    udm = cast(UserDataManager | None, manager.middleware_data.get("user_data_manager"))
+    students = await udm.get_alive_students_with_group_theme_lang() if udm else []
+    recipients = sorted(
+        ((uid, str(grp).strip().upper(), theme or "standard", lang or "ru") for uid, grp, theme, lang in students if grp),
+        key=lambda item: (item[1], item[2], item[3]),
+    )
+    if not recipients:
+        await callback.answer("Нет подходящих получателей", show_alert=True)
+        return
+    bot = cast(Bot, manager.middleware_data.get("bot"))
+    admin_id = callback.from_user.id
+    track_event(
+        manager.middleware_data,
+        admin_id,
+        "domain",
+        "broadcast",
+        "broadcast_started",
+        {"target": "wrapped_2026", "recipients": len(recipients)},
+    )
+    await callback.answer("🚀 Рассылка Voenmeh Wrapped 2026 запущена...")
+
+    async def _process_wrapped_broadcast() -> None:
+        sent_count = 0
+        try:
+            for uid, grp_up, theme, lang in recipients:
+                send_wrapped_card_task.send(uid, grp_up, theme, lang, 0, 0, 0)
+                TASKS_SENT_TO_QUEUE.labels(actor_name="send_wrapped_card_task").inc()
+                sent_count += 1
+                if sent_count % 50 == 0:
+                    await asyncio.sleep(0)
+            await bot.send_message(
+                admin_id,
+                f"✅ Voenmeh Wrapped 2026 поставлен в очередь для <b>{sent_count}</b> студентов.",
+                parse_mode="HTML",
+            )
+        except Exception as exc:
+            logger.error("Wrapped broadcast error: %s", exc)
+            await bot.send_message(admin_id, f"❌ Ошибка рассылки Wrapped: {html.escape(str(exc))}")
+
+    _spawn_background_task(_process_wrapped_broadcast())
+    await manager.switch_to(Admin.menu)
+
+
 async def on_user_id_input(message: Message, widget: ManagedTextInput[str], manager: DialogManager, data: str) -> None:
     try:
         user_id = int(cast(str, message.text))
@@ -2050,6 +2132,11 @@ admin_dialog = Dialog(
             id="go_small_groups_broadcast",
             state=Admin.small_groups_broadcast_menu,
         ),
+        SwitchTo(
+            Const("✨ Рассылка Wrapped 2026"),
+            id="go_wrapped_broadcast",
+            state=Admin.wrapped_broadcast_menu,
+        ),
         SwitchTo(Const("◀️ Назад к разделам"), id="back_sections_broadcasts", state=Admin.menu),
         state=Admin.broadcast_menu,
     ),
@@ -2206,6 +2293,32 @@ admin_dialog = Dialog(
         SwitchTo(Const("◀️ Отмена"), id="sg_cancel_confirm", state=Admin.small_groups_broadcast_menu),
         getter=get_small_groups_broadcast_data,
         state=Admin.small_groups_broadcast_confirm,
+        parse_mode="HTML",
+    ),
+    Window(
+        Format("{wrapped_status}"),
+        Button(Const("🧪 Тест себе"), id="wrapped_test_btn", on_click=on_wrapped_test_self),
+        SwitchTo(
+            Const("🚀 Отправить Wrapped всем"),
+            id="wrapped_go_confirm",
+            state=Admin.wrapped_broadcast_confirm,
+            when="has_wrapped_targets",
+        ),
+        SwitchTo(Const("◀️ Назад"), id="wrapped_back_broadcasts", state=Admin.broadcast_menu),
+        getter=get_wrapped_broadcast_data,
+        state=Admin.wrapped_broadcast_menu,
+        parse_mode="HTML",
+    ),
+    Window(
+        Format(
+            "⚠️ <b>Подтверждение рассылки Voenmeh Wrapped 2026</b>\n\n"
+            "Каждому из <b>{matched_count}</b> студентов уйдёт карточка итогов семестра в его теме.\n\n"
+            "Запустить рассылку?"
+        ),
+        Button(Const("✅ Подтвердить отправку"), id="wrapped_confirm_send_btn", on_click=on_wrapped_confirm_send),
+        SwitchTo(Const("◀️ Отмена"), id="wrapped_cancel_confirm", state=Admin.wrapped_broadcast_menu),
+        getter=get_wrapped_broadcast_data,
+        state=Admin.wrapped_broadcast_confirm,
         parse_mode="HTML",
     ),
     Window(
