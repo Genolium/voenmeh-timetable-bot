@@ -385,7 +385,11 @@ class ImageService:
                         InlineKeyboardButton(
                             text=i18n.get("btn_share_group", lang=lang),
                             url=build_group_share_url(share_group, lang=lang),
-                        )
+                        ),
+                        InlineKeyboardButton(
+                            text=i18n.get("btn_send_to_chat", lang=lang),
+                            switch_inline_query=share_group,
+                        ),
                     ]
                 )
 

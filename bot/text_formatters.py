@@ -120,6 +120,62 @@ def _lesson_type_suffix(lesson: dict, lang: str = "ru") -> str:
     return f" ({esc(transliterate(type_raw, lang))})"
 
 
+def _parse_lesson_time_range(lesson: dict[str, Any]) -> tuple[time, time, str, str] | None:
+    """Извлекает (start_time, end_time, start_raw, end_raw) из пары."""
+    s_raw = str(lesson.get("start_time_raw") or "").strip()
+    e_raw = str(lesson.get("end_time_raw") or "").strip()
+    if (not s_raw or not e_raw) and lesson.get("time"):
+        parts = [p.strip() for p in str(lesson["time"]).replace("–", "-").replace("—", "-").split("-")]
+        if len(parts) >= 2:
+            s_raw, e_raw = parts[0], parts[1]
+    try:
+        return datetime.strptime(s_raw, "%H:%M").time(), datetime.strptime(e_raw, "%H:%M").time(), s_raw, e_raw
+    except ValueError:
+        return None
+
+
+def _clean_room_label(room: Any, lang: str) -> str:
+    raw = str(room or "").strip()
+    if not raw or ("кабинет" in raw.lower() and "не указан" in raw.lower()):
+        return ""
+    return esc(transliterate(raw, lang))
+
+
+def format_teacher_now_banner(
+    lessons: list[dict[str, Any]] | None,
+    target_date: date,
+    lang: str = "ru",
+    now: datetime | None = None,
+) -> str:
+    """Возвращает строку статуса преподавателя прямо сейчас (в аудитории / следующая пара)."""
+    if not lessons:
+        return ""
+    now_dt = now or datetime.now(MOSCOW_TZ)
+    if target_date != now_dt.date():
+        return ""
+    now_t = now_dt.time()
+    parsed_items: list[tuple[time, time, str, str, str]] = []
+    for lesson in lessons:
+        rng = _parse_lesson_time_range(lesson)
+        if rng is not None:
+            st, et, s_raw, e_raw = rng
+            parsed_items.append((st, et, s_raw, e_raw, _clean_room_label(lesson.get("room"), lang)))
+
+    for st, et, _s_raw, e_raw, room in parsed_items:
+        if st <= now_t < et:
+            if room:
+                return str(i18n.get("teacher_now_in_class", lang=lang, room=room, end=e_raw))
+            return str(i18n.get("teacher_now_in_class_no_room", lang=lang, end=e_raw))
+
+    upcoming = sorted((it for it in parsed_items if now_t < it[0]), key=lambda x: x[0])
+    if upcoming:
+        _, _, s_raw, _, room = upcoming[0]
+        if room:
+            return str(i18n.get("teacher_next_class_today", lang=lang, start=s_raw, room=room))
+        return str(i18n.get("teacher_next_class_today_no_room", lang=lang, start=s_raw))
+    return ""
+
+
 def format_teacher_schedule_text(schedule_info: dict, lang: str = "ru") -> str:
     """Форматирует расписание на день для преподавателя."""
     if not schedule_info or schedule_info.get("error"):
@@ -135,7 +191,10 @@ def format_teacher_schedule_text(schedule_info: dict, lang: str = "ru") -> str:
     header_template = i18n.get("fmt_teacher_header", lang).format(name=teacher_name)
     week_suffix = _week_type_suffix(schedule_info.get("week_name", ""), lang)
     week_number_suffix = _week_number_suffix(schedule_info.get("week_number"), lang)
-    header = f"{header_template}\n🗓 <b>{date_str} · {day_name}</b>{week_suffix}{week_number_suffix}\n"
+    lessons = schedule_info.get("lessons")
+    now_banner = format_teacher_now_banner(lessons, date_obj, lang=lang) if lessons else ""
+    banner_block = f"{now_banner}\n" if now_banner else ""
+    header = f"{header_template}\n🗓 <b>{date_str} · {day_name}</b>{week_suffix}{week_number_suffix}\n{banner_block}"
 
     lessons = schedule_info.get("lessons")
     if not lessons:

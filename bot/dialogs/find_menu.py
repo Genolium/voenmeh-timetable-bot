@@ -4,12 +4,13 @@ from typing import Any, cast
 from aiogram.types import CallbackQuery, Message
 from aiogram_dialog import Dialog, DialogManager, StartMode, Window
 from aiogram_dialog.widgets.input import MessageInput
-from aiogram_dialog.widgets.kbd import Button, Column, Row, Select, SwitchTo
+from aiogram_dialog.widgets.kbd import Button, Column, Row, Select, SwitchInlineQuery, SwitchTo, Url
 from aiogram_dialog.widgets.link_preview import LinkPreview
 from aiogram_dialog.widgets.media import StaticMedia
 from aiogram_dialog.widgets.text import Const, Format
 
 from bot.text_formatters import format_classroom_schedule_text, format_teacher_schedule_text
+from core.bot_identity import build_teacher_share_url
 from core.config import CLASSROOM_IMAGE_PATH, MOSCOW_TZ, SEARCH_IMAGE_PATH, TEACHER_IMAGE_PATH
 from core.event_tracker import track_event
 from core.i18n import i18n
@@ -56,6 +57,10 @@ async def get_find_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[st
             "found_items_indexed": [
                 (str(idx), item) for idx, item in enumerate(dialog_manager.dialog_data.get(DialogDataKeys.FOUND_ITEMS, []))
             ],
+            "btn_share_teacher": _("btn_share_teacher"),
+            "btn_send_to_chat": _("btn_send_to_chat"),
+            "teacher_share_url": "",
+            "inline_query_text": "",
         }
     )
 
@@ -63,6 +68,8 @@ async def get_find_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[st
         canonical = manager.resolve_canonical_teacher(teacher_name) or teacher_name
         schedule_info = await manager.get_teacher_schedule(canonical, current_date)
         data["result_text"] = format_teacher_schedule_text(cast(dict[str, Any], schedule_info), lang=user_lang)
+        data["teacher_share_url"] = build_teacher_share_url(canonical, lang=user_lang)
+        data["inline_query_text"] = canonical
     elif classroom_number := dialog_manager.dialog_data.get(DialogDataKeys.CLASSROOM_NUMBER):
         schedule_info = await manager.get_classroom_schedule(classroom_number, current_date)
         data["result_text"] = format_classroom_schedule_text(cast(dict[str, Any], schedule_info), lang=user_lang)
@@ -174,6 +181,16 @@ async def on_teacher_input(message: Message, message_input: MessageInput, manage
     if not found_teachers and query.isascii():
         translit_query = transliterate_failed_search(query)
         found_teachers = timetable_manager.find_teachers(translit_query)
+
+    # 3. Нечёткий поиск при опечатках (Иванов / Ивонов)
+    if not found_teachers and hasattr(timetable_manager, "find_teachers_fuzzy"):
+        fuzzy = timetable_manager.find_teachers_fuzzy(query, limit=5, score_cutoff=65)
+        if isinstance(fuzzy, list) and fuzzy:
+            found_teachers = fuzzy
+        elif query.isascii():
+            fuzzy_tr = timetable_manager.find_teachers_fuzzy(transliterate_failed_search(query), limit=5, score_cutoff=65)
+            if isinstance(fuzzy_tr, list) and fuzzy_tr:
+                found_teachers = fuzzy_tr
 
     uid = message.from_user.id if message.from_user else None
     track_event(
@@ -439,6 +456,21 @@ find_dialog = Dialog(
                 id="find_next_week",
                 on_click=lambda c, b, m: on_find_date_shift(c, b, m, 7),
             ),
+        ),
+        Row(
+            Url(
+                Format("{btn_share_teacher}"),
+                Format("{teacher_share_url}"),
+                id="share_teacher_url",
+                when="teacher_share_url",
+            ),
+            SwitchInlineQuery(
+                Format("{btn_send_to_chat}"),
+                Format("{inline_query_text}"),
+                id="find_inline_share",
+                when="inline_query_text",
+            ),
+            when="teacher_share_url",
         ),
         SwitchTo(
             Format("{find_new_search}"),

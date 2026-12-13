@@ -414,5 +414,18 @@
     "image_exams_header": "考试安排",
     "image_exams_session": "冬季学期",
     "image_exams_eyebrow": "2026/27 冬季学期",
-    "image_exams_good_luck": "祝考试顺利！"
+    "image_exams_good_luck": "祝考试顺利！",
+    "btn_add_to_group_chat": "➕ 添加到班级群",
+    "btn_themes_short": "🎨 主题",
+    "btn_share_teacher": "📤 分享",
+    "btn_send_to_chat": "💬 发送到聊天",
+    "share_teacher_text": "Voenmeh 机器人中的教师 {teacher} 课表 👇",
+    "smart_search_hint": "💡 <b>小技巧：</b>直接在聊天中输入教师姓氏、班级号或教室号，1 秒即可查到课表。",
+    "social_proof_group": "👥 <b>{group}</b> 班已有 <b>{count}</b> 位同学使用本机器人。",
+    "social_proof_group_rank": "🔥 <b>{group}</b> 班已有 <b>{count}</b> 位同学使用本机器人（全校第 <b>#{rank}</b>）。",
+    "teacher_now_in_class": "📍 <b>正在上课：</b>{room} 教室（至 {end}）",
+    "teacher_now_in_class_no_room": "📍 <b>正在上课</b>（至 {end}）",
+    "teacher_next_class_today": "🕒 <b>下一节课：</b>{start} · {room} 教室",
+    "teacher_next_class_today_no_room": "🕒 <b>下一节课：</b>{start}",
+    "smart_search_multiple_teachers": "🧑‍🏫 <b>找到多位教师</b> — 点击查看："
 }

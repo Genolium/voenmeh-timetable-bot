@@ -328,3 +328,67 @@ def build_weather_summary_block(
 
     advice = _seasonal_temp_advice(int(eff_temp), target_date.month, precip_kind, user_type, lang)
     return f"{main_line}\n<i>{advice}</i>"
+
+
+_MORNING_VIBES: dict[str, tuple[str, ...]] = {
+    "ru": (
+        "✨ Фокус на главном — одна закрытая задача с утра задаёт темп всему дню.",
+        "☕ Короткий план на 3 дела работает лучше длинного списка из 20 пунктов.",
+        "⚡ Сделай самую неприятную задачу первой — дальше день пойдёт налегке.",
+        "🎯 Маленький шаг сегодня экономит бессонную ночь перед дедлайном.",
+        "🧠 Между парами делай 5 минут отдыха для глаз — голова скажет спасибо.",
+    ),
+    "en": (
+        "✨ Focus on one priority first — it sets the pace for the whole day.",
+        "☕ A short 3-item plan beats an endless to-do list.",
+        "⚡ Tackle the toughest task first and the rest of the day flows easier.",
+        "🎯 Small progress today saves an all-nighter before the deadline.",
+    ),
+    "zh": (
+        "✨ 早上先搞定最重要的一件事，整天都会轻松很多。",
+        "☕ 列 3 件关键小事，比写 20 项清单更容易完成。",
+        "⚡ 先难后易，把最棘手的任务放在前面处理。",
+        "🎯 今天多推进一步，期末就少熬一个通宵。",
+    ),
+}
+
+
+def build_morning_vibe(
+    target_date: date,
+    exam_data: dict[str, Any] | None = None,
+    group: str | None = None,
+    lang: str = "ru",
+) -> str:
+    """Возвращает короткую мотивирующую строку дня и (в период перед сессией) отсчёт до экзамена."""
+    phrases = _MORNING_VIBES.get(lang, _MORNING_VIBES["ru"])
+    vibe_line = phrases[target_date.toordinal() % len(phrases)]
+
+    if not isinstance(exam_data, dict) or not group:
+        return vibe_line
+
+    entry = (exam_data.get("groups") or {}).get(str(group).strip().upper())
+    exams = (entry or {}).get("exams") or []
+    upcoming: list[date] = []
+    for ex in exams:
+        raw_iso = str(ex.get("date_iso") or "").strip()
+        if not raw_iso:
+            continue
+        try:
+            d = date.fromisoformat(raw_iso)
+        except ValueError:
+            continue
+        if d >= target_date:
+            upcoming.append(d)
+
+    if not upcoming:
+        return vibe_line
+
+    days_left = (min(upcoming) - target_date).days
+    rem_count = len(upcoming)
+    if lang == "en":
+        exam_part = f"🎓 Next exam in <b>{days_left} d.</b> · {rem_count} left"
+    elif lang == "zh":
+        exam_part = f"🎓 距离下次考试还有 <b>{days_left} 天</b> · 剩余 {rem_count} 场"
+    else:
+        exam_part = f"🎓 До ближайшего экзамена: <b>{days_left} дн.</b> · осталось {rem_count}"
+    return f"{vibe_line}\n{exam_part}"
