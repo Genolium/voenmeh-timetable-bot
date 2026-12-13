@@ -94,3 +94,25 @@ def build_group_share_url(group: str, *, lang: str = "ru", username: str | None 
     share_text = i18n.get("share_group_invite_text", lang=lang, group=group)
     query = urlencode({"url": deep_link, "text": share_text})
     return f"https://t.me/share/url?{query}"
+
+
+def build_startgroup_url(group: str, username: str | None = None) -> str:
+    """Build `https://t.me/<bot>?startgroup=grp_<payload>` URL for 1-click group chat addition."""
+    bot_user = (username or get_bot_username()).lstrip("@").strip()
+    payload = encode_group_deeplink_payload(group) or "start"
+    return f"https://t.me/{bot_user}?startgroup={payload}"
+
+
+def build_teacher_share_url(
+    teacher_name: str,
+    summary_line: str = "",
+    *,
+    lang: str = "ru",
+    username: str | None = None,
+) -> str:
+    """Build a native Telegram share URL (`https://t.me/share/url?...`) for a teacher card."""
+    bot_user = (username or get_bot_username()).lstrip("@").strip()
+    bot_url = f"https://t.me/{bot_user}"
+    share_text = str(i18n.get("share_teacher_text", lang=lang, teacher=teacher_name, summary=summary_line) or "").strip()
+    query = urlencode({"url": bot_url, "text": share_text})
+    return f"https://t.me/share/url?{query}"

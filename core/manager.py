@@ -364,26 +364,38 @@ class TimetableManager:
         results = process.extract(normalized, candidates, scorer=fuzz.WRatio, score_cutoff=score_cutoff, limit=limit)
         return [group for group, _score, _idx in results]
 
+    @staticmethod
+    def _fold_yo(text: str) -> str:
+        return text.lower().replace("ё", "е")
+
     def find_teachers(self, query: str) -> list[str]:
-        """Находит фамилии преподавателей, содержащие поисковый запрос (регистронезависимо)."""
+        """Находит фамилии преподавателей по подстроке (ё==е, с fallback без точек/пробелов)."""
         if len(query) < 3:
             return []
-        query_lower = query.lower()
-        return sorted([name for name in self._teachers_index if query_lower in name.lower()])
+        folded_query = self._fold_yo(query.strip())
+        direct = sorted(name for name in self._teachers_index if folded_query in self._fold_yo(name))
+        if direct:
+            return direct
+        norm_query = self._fold_yo(self._normalize_teacher_key(query))
+        if len(norm_query) < 3:
+            return []
+        return sorted(name for name in self._teachers_index if norm_query in self._fold_yo(self._normalize_teacher_key(name)))
 
     def find_teachers_fuzzy(self, query: str, limit: int = 5, score_cutoff: int = 70) -> list[str]:
-        """Нечёткий поиск преподавателей по близости к запросу (RapidFuzz)."""
-        if len(query.strip()) < 2:
+        """Нечёткий поиск преподавателей по близости к запросу (RapidFuzz, ё==е)."""
+        clean = query.strip()
+        if len(clean) < 2 or not self._teachers_index:
             return []
         candidates = list(self._teachers_index.keys())
+        folded_candidates = [self._fold_yo(c) for c in candidates]
         results = process.extract(
-            query,
-            candidates,
+            self._fold_yo(clean),
+            folded_candidates,
             scorer=fuzz.WRatio,
             score_cutoff=score_cutoff,
             limit=limit,
         )
-        return [name for name, score, _ in results]
+        return [candidates[idx] for _match, _score, idx in results]
 
     @staticmethod
     def _normalize_teacher_key(name: str) -> str:

@@ -43,6 +43,18 @@ async def get_main_menu_data(dialog_manager: DialogManager, **kwargs: Any) -> di
 
     start_data = dialog_manager.start_data if isinstance(dialog_manager.start_data, dict) else {}
     invited_group = str(start_data.get("invited_group") or dialog_manager.dialog_data.get("invited_group") or "")
+    target_for_social = invited_group or str(dialog_manager.dialog_data.get(DialogDataKeys.GROUP) or "")
+    social_proof_line = ""
+    if target_for_social and hasattr(user_data_manager, "get_group_social_stats"):
+        try:
+            stats = await user_data_manager.get_group_social_stats(target_for_social)
+            if isinstance(stats, tuple) and len(stats) == 2:
+                cnt, rank = stats
+                if cnt >= 2:
+                    key = "social_proof_group_rank" if 0 < rank <= 20 else "social_proof_group"
+                    social_proof_line = _(key, group=html.escape(target_for_social), count=cnt, rank=rank)
+        except Exception:
+            social_proof_line = ""
 
     return {
         "random_group": random_group,
@@ -66,6 +78,9 @@ async def get_main_menu_data(dialog_manager: DialogManager, **kwargs: Any) -> di
             (str(idx), name) for idx, name in enumerate(dialog_manager.dialog_data.get("teacher_suggestions", []))
         ],
         "onboarding_reminders_hint": _("onboarding_reminders_hint"),
+        "smart_search_hint": _("smart_search_hint"),
+        "social_proof_line": social_proof_line,
+        "has_social_proof": bool(social_proof_line),
         "pick_suggestion": _("pick_suggestion"),
         "invited_group": invited_group,
         "invited_group_title": _("invited_group_title", group=html.escape(invited_group)),
@@ -383,6 +398,7 @@ dialog = Dialog(
     Window(
         StaticMedia(path=WELCOME_IMAGE_PATH),
         Format("{invited_group_title}"),
+        Format("{social_proof_line}", when="has_social_proof"),
         Format("{onboarding_reminders_hint}"),
         Column(
             Button(
@@ -402,6 +418,8 @@ dialog = Dialog(
     ),
     Window(
         Format("{reg_complete}"),
+        Format("{social_proof_line}", when="has_social_proof"),
+        Format("{smart_search_hint}"),
         Format("{onboarding_reminders_hint}"),
         Row(
             Button(
