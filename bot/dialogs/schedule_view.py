@@ -1786,10 +1786,10 @@ schedul_dialog_windows = [
             ),
         ),
         SwitchTo(Format("{btn_back}"), id="ref_hub_back", state=Schedule.more),
+        LinkPreview(is_disabled=True),
         state=Schedule.referral_hub,
         getter=get_referral_hub_data,
         parse_mode="HTML",
-        link_preview_is_disabled=True,
     ),
     Window(
         Format("{exam_checklist_text}"),
@@ -1810,10 +1810,10 @@ schedul_dialog_windows = [
             when="all_exams_passed",
         ),
         SwitchTo(Format("{btn_back}"), id="exam_checklist_back", state=Schedule.more),
+        LinkPreview(is_disabled=True),
         state=Schedule.exam_checklist,
         getter=get_exam_checklist_data,
         parse_mode="HTML",
-        link_preview_is_disabled=True,
     ),
     # Окно гейта подписки временно отключено
 ]
