@@ -36,6 +36,8 @@ from bot.tasks import (
     send_message_task,
 )
 from bot.text_formatters import generate_reminder_text
+from core.admin_reports import build_growth_virality_report
+from core.bot_identity import build_startgroup_url
 from core.config import ADMIN_IDS, MOSCOW_TZ
 from core.db.backups import BackupError, create_db_backup, maybe_decompress_gzip, restore_db_backup
 from core.event_tracker import get_event_analytics, track_event
@@ -1651,6 +1653,114 @@ async def on_exam_confirm_send(callback: CallbackQuery, button: Button, manager:
     await manager.switch_to(Admin.menu)
 
 
+async def get_growth_dashboard_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[str, Any]:
+    """Готовит данные для экрана «Виральность и рост» в /admin."""
+    udm = dialog_manager.middleware_data.get("user_data_manager")
+    session_factory = dialog_manager.middleware_data.get("session_factory") or getattr(udm, "async_session_maker", None)
+    days = int(dialog_manager.dialog_data.get("growth_period", 7) or 7)
+    if not session_factory:
+        text = "❌ База данных недоступна."
+    else:
+        text = await build_growth_virality_report(session_factory, days=days)
+    return {
+        "growth_text": text,
+        "period": days,
+        "periods": [("7 дн.", 7), ("30 дн.", 30)],
+    }
+
+
+async def on_growth_period_selected(callback: CallbackQuery, widget: Any, manager: DialogManager, item_id: str) -> None:
+    manager.dialog_data["growth_period"] = int(item_id)
+
+
+def _format_small_group_invite_text(group: str, count: int) -> str:
+    safe_group = html.escape(group)
+    return (
+        f"👥 <b>В твоей группе {safe_group} в боте пока только {count} чел.</b>\n\n"
+        "Закинь бота прямо в учебную беседу группы — он будет сам присылать пары на завтра, "
+        "изменения расписания и даты экзаменов без спама меню.\n\n"
+        "👇 Нажми кнопку ниже и выбери чат вашей группы:"
+    )
+
+
+async def get_small_groups_broadcast_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[str, Any]:
+    """Готовит статус сегментированной рассылки «Однокурсники 2.0» для групп < 8 человек."""
+    udm = cast(UserDataManager | None, dialog_manager.middleware_data.get("user_data_manager"))
+    rows = await udm.get_small_groups_students(max_group_size=7) if (udm and hasattr(udm, "get_small_groups_students")) else []
+    groups_cnt = len({g for _, g, _, _ in rows})
+    text = (
+        "👥 <b>Связка «Однокурсники 2.0» (группы &lt; 8 чел.)</b>\n\n"
+        f"• Неполных групп: <b>{groups_cnt}</b>\n"
+        f"• Студентов-проводников в боте: <b>{len(rows)}</b>\n\n"
+        "<i>Каждому уйдёт персональное сообщение с числом одногруппников в боте "
+        "и кнопкой «➕ В беседу группы» (1-клик ?startgroup).</i>"
+    )
+    return {
+        "small_groups_status": text,
+        "has_small_groups": len(rows) > 0,
+        "matched_count": len(rows),
+    }
+
+
+async def on_small_groups_test_self(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    udm = cast(UserDataManager | None, manager.middleware_data.get("user_data_manager"))
+    admin_id = callback.from_user.id
+    grp = (await udm.get_user_group(admin_id)) if udm else None
+    sample_group = grp or "О735Б"
+    lang = ((await udm.get_user_language(admin_id)) if udm else None) or "ru"
+    markup_json = _markup_json(
+        {"text": i18n.get("btn_add_to_group_chat", lang=lang), "url": build_startgroup_url(sample_group)}
+    )
+    send_message_task.send(admin_id, _format_small_group_invite_text(sample_group, 2), markup_json)
+    await callback.answer(f"🧪 Тест для {sample_group} поставлен в очередь!")
+
+
+async def on_small_groups_confirm_send(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    udm = cast(UserDataManager | None, manager.middleware_data.get("user_data_manager"))
+    rows = await udm.get_small_groups_students(max_group_size=7) if (udm and hasattr(udm, "get_small_groups_students")) else []
+    if not rows:
+        await callback.answer("Нет подходящих получателей", show_alert=True)
+        return
+    bot = cast(Bot, manager.middleware_data.get("bot"))
+    admin_id = callback.from_user.id
+    track_event(
+        manager.middleware_data,
+        admin_id,
+        "domain",
+        "broadcast",
+        "broadcast_started",
+        {"target": "small_groups_chat_invite", "recipients": len(rows)},
+    )
+    await callback.answer("🚀 Рассылка «Однокурсники 2.0» запущена...")
+
+    async def _process_small_groups() -> None:
+        sent_count = 0
+        markup_cache: dict[tuple[str, str], str | None] = {}
+        try:
+            for uid, grp, cnt, lang in rows:
+                m_key = (grp, lang)
+                if m_key not in markup_cache:
+                    markup_cache[m_key] = _markup_json(
+                        {"text": i18n.get("btn_add_to_group_chat", lang=lang), "url": build_startgroup_url(grp)}
+                    )
+                send_message_task.send(uid, _format_small_group_invite_text(grp, cnt), markup_cache[m_key])
+                TASKS_SENT_TO_QUEUE.labels(actor_name="send_message_task").inc()
+                sent_count += 1
+                if sent_count % 50 == 0:
+                    await asyncio.sleep(0)
+            await bot.send_message(
+                admin_id,
+                f"✅ Рассылка «Однокурсники 2.0» поставлена в очередь для <b>{sent_count}</b> студентов.",
+                parse_mode="HTML",
+            )
+        except Exception as exc:
+            logger.error("Small groups broadcast error: %s", exc)
+            await bot.send_message(admin_id, f"❌ Ошибка рассылки неполных групп: {html.escape(str(exc))}")
+
+    _spawn_background_task(_process_small_groups())
+    await manager.switch_to(Admin.menu)
+
+
 async def on_user_id_input(message: Message, widget: ManagedTextInput[str], manager: DialogManager, data: str) -> None:
     try:
         user_id = int(cast(str, message.text))
@@ -1935,6 +2045,11 @@ admin_dialog = Dialog(
         Button(Const("👥 Групповым чатам (беседам)"), id="go_broadcast_groups", on_click=on_broadcast_target_selected),
         SwitchTo(Const("🎯 Сегментированная"), id="go_segment", state=Admin.segment_menu),
         SwitchTo(Const("🎓 Рассылка экзаменов (по группам)"), id="go_exam_broadcast", state=Admin.exam_broadcast_menu),
+        SwitchTo(
+            Const("👥 Беседы неполных групп (< 8)"),
+            id="go_small_groups_broadcast",
+            state=Admin.small_groups_broadcast_menu,
+        ),
         SwitchTo(Const("◀️ Назад к разделам"), id="back_sections_broadcasts", state=Admin.menu),
         state=Admin.broadcast_menu,
     ),
@@ -2020,6 +2135,9 @@ admin_dialog = Dialog(
             Button(Const("📈 График динамики"), id="stats_send_chart", on_click=on_send_stats_chart),
             SwitchTo(Const("🔎 Аналитика событий"), id="stats_to_analytics", state=Admin.analytics),
         ),
+        Row(
+            SwitchTo(Const("🚀 Виральность и рост"), id="stats_to_growth", state=Admin.growth_dashboard),
+        ),
         SwitchTo(Const("◀️ В админ-панель"), id="stats_back", state=Admin.menu),
         getter=get_stats_data,
         state=Admin.stats,
@@ -2042,6 +2160,52 @@ admin_dialog = Dialog(
         ),
         getter=get_analytics_data,
         state=Admin.analytics,
+        parse_mode="HTML",
+    ),
+    Window(
+        Format("{growth_text}"),
+        Row(
+            Select(
+                Jinja("{% if item[1] == period %}" "🔘 {{ item[0] }}" "{% else %}" "⚪️ {{ item[0] }}" "{% endif %}"),
+                id="select_growth_period",
+                item_id_getter=lambda item: str(item[1]),
+                items="periods",
+                on_click=on_growth_period_selected,
+            )
+        ),
+        Row(
+            SwitchTo(Const("◀️ К статистике"), id="growth_to_stats", state=Admin.stats),
+            SwitchTo(Const("🏠 Админ-панель"), id="growth_back_menu", state=Admin.menu),
+        ),
+        getter=get_growth_dashboard_data,
+        state=Admin.growth_dashboard,
+        parse_mode="HTML",
+    ),
+    Window(
+        Format("{small_groups_status}"),
+        Button(Const("🧪 Тест себе"), id="sg_test_btn", on_click=on_small_groups_test_self),
+        SwitchTo(
+            Const("🚀 Отправить неполным группам"),
+            id="sg_go_confirm",
+            state=Admin.small_groups_broadcast_confirm,
+            when="has_small_groups",
+        ),
+        SwitchTo(Const("◀️ Назад"), id="sg_back_broadcasts", state=Admin.broadcast_menu),
+        getter=get_small_groups_broadcast_data,
+        state=Admin.small_groups_broadcast_menu,
+        parse_mode="HTML",
+    ),
+    Window(
+        Format(
+            "⚠️ <b>Подтверждение рассылки «Однокурсники 2.0»</b>\n\n"
+            "Каждому из <b>{matched_count}</b> студентов (в группах &lt; 8 чел.) уйдёт приглашение "
+            "подключить бота в учебную беседу в 1 клик.\n\n"
+            "Запустить рассылку?"
+        ),
+        Button(Const("✅ Подтвердить отправку"), id="sg_confirm_send_btn", on_click=on_small_groups_confirm_send),
+        SwitchTo(Const("◀️ Отмена"), id="sg_cancel_confirm", state=Admin.small_groups_broadcast_menu),
+        getter=get_small_groups_broadcast_data,
+        state=Admin.small_groups_broadcast_confirm,
         parse_mode="HTML",
     ),
     Window(

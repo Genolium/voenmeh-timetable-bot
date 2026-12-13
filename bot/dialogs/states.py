@@ -21,6 +21,8 @@ class Schedule(StatesGroup):
     customize_note_subject = State()
     customize_note_input = State()
     customize_add_input = State()
+    referral_hub = State()
+    exam_checklist = State()
 
 
 class SettingsMenu(StatesGroup):
@@ -60,10 +62,13 @@ class Admin(StatesGroup):
     sections = State()
     stats = State()
     analytics = State()
+    growth_dashboard = State()
     broadcast = State()
     broadcast_menu = State()
     exam_broadcast_menu = State()
     exam_broadcast_confirm = State()
+    small_groups_broadcast_menu = State()
+    small_groups_broadcast_confirm = State()
     diagnostics_menu = State()
     cache_menu = State()
     enter_user_id = State()

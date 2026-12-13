@@ -729,6 +729,121 @@ class UserDataManager:
             cleaned.append((int(uid), clean_grp, str(lang or "ru")))
         return [(uid, grp, counts[grp], lang) for uid, grp, lang in cleaned if counts[grp] <= max_group_size]
 
+    async def get_top_student_groups(self, limit: int = 10) -> List[Tuple[str, int]]:
+        """Возвращает топ групп по количеству живых студентов в боте."""
+        async with self.async_session_maker() as session:
+            stmt = (
+                select(User.group, func.count(User.user_id).label("cnt"))
+                .where(
+                    User.is_blocked.is_(False),
+                    User.group.isnot(None),
+                    User.group != "",
+                    or_(User.user_type != "teacher", User.user_type.is_(None)),
+                )
+                .group_by(User.group)
+                .order_by(func.count(User.user_id).desc(), User.group.asc())
+                .limit(limit)
+            )
+            rows = (await session.execute(stmt)).all()
+            return [(str(row.group), int(row.cnt)) for row in rows]
+
+    async def record_referral(self, invitee_id: int, inviter_id: int) -> Optional[int]:
+        """Фиксирует первого пригласившего и разблокирует все темы при >= 1 реферале."""
+        if inviter_id <= 0 or invitee_id == inviter_id:
+            return None
+        async with self.async_session_maker() as session:
+            invitee = await session.get(User, invitee_id)
+            if not invitee or invitee.referred_by is not None:
+                return None
+            inviter = await session.get(User, inviter_id)
+            if not inviter:
+                return None
+            invitee.referred_by = inviter_id
+            await session.flush()
+            ref_count = int(
+                (await session.scalar(select(func.count(User.user_id)).where(User.referred_by == inviter_id))) or 0
+            )
+            if ref_count >= 1 and not inviter.unlocked_all_themes:
+                inviter.unlocked_all_themes = True
+            await session.commit()
+            return ref_count
+
+    async def get_referral_stats(self, user_id: int) -> Dict[str, Any]:
+        """Возвращает статистику рефералов и наград пользователя."""
+        async with self.async_session_maker() as session:
+            ref_count = int((await session.scalar(select(func.count(User.user_id)).where(User.referred_by == user_id))) or 0)
+            unlocked_flag = bool(await session.scalar(select(User.unlocked_all_themes).where(User.user_id == user_id)))
+        return {
+            "count": ref_count,
+            "unlocked_themes": unlocked_flag or ref_count >= 1,
+            "gost_bonus_unlocked": ref_count >= 3,
+        }
+
+    async def has_unlocked_themes(self, user_id: int) -> bool:
+        """Проверяет, открыты ли все темы пользователю по реферальной программе."""
+        async with self.async_session_maker() as session:
+            val = await session.scalar(select(User.unlocked_all_themes).where(User.user_id == user_id))
+            return bool(val)
+
+    async def get_passed_exams(self, user_id: int) -> List[str]:
+        """Возвращает список отмеченных как сданные экзаменов."""
+        async with self.async_session_maker() as session:
+            raw = await session.scalar(select(User.passed_exams_json).where(User.user_id == user_id))
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw)
+        except Exception:
+            return []
+        return [str(x) for x in data] if isinstance(data, list) else []
+
+    async def toggle_passed_exam(self, user_id: int, exam_key: str) -> List[str]:
+        """Переключает отметку «Сдал» для экзамена."""
+        async with self.async_session_maker() as session:
+            user = await session.get(User, user_id)
+            if not user:
+                return []
+            try:
+                raw_list = json.loads(user.passed_exams_json) if user.passed_exams_json else []
+            except Exception:
+                raw_list = []
+            items = [str(x) for x in raw_list] if isinstance(raw_list, list) else []
+            if exam_key in items:
+                items = [x for x in items if x != exam_key]
+            else:
+                items.append(exam_key)
+            user.passed_exams_json = json.dumps(items, ensure_ascii=False)
+            await session.commit()
+            return items
+
+    async def get_users_for_onboarding_drip(
+        self,
+        target_stage: int,
+        min_age_days: int,
+        max_age_days: int,
+    ) -> List[Tuple[int, str, str]]:
+        """Возвращает недавних живых пользователей для мягкого онбординг-дрипа."""
+        now_dt = now_msk_naive()
+        older_bound = now_dt - timedelta(days=min_age_days)
+        newer_bound = now_dt - timedelta(days=max_age_days)
+        async with self.async_session_maker() as session:
+            stmt = select(User.user_id, User.group, User.language).where(
+                User.is_blocked.is_(False),
+                User.group.isnot(None),
+                User.group != "",
+                User.drip_stage == target_stage - 1,
+                User.registration_date <= older_bound,
+                User.registration_date >= newer_bound,
+            )
+            rows = (await session.execute(stmt)).all()
+            return [(int(uid), str(grp), str(lang or "ru")) for uid, grp, lang in rows]
+
+    async def set_user_drip_stage(self, user_id: int, stage: int) -> None:
+        """Обновляет стадию онбординг-дрипа пользователя."""
+        async with self.async_session_maker() as session:
+            await session.execute(update(User).where(User.user_id == user_id).values(drip_stage=stage))
+            await session.commit()
+
     async def get_students_with_groups(self) -> List[Tuple[int, Optional[str]]]:
         """Получает только студентов с группами (без преподавателей)."""
         async with self.async_session_maker() as session:

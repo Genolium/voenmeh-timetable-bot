@@ -449,5 +449,16 @@
     "teacher_now_in_class_no_room": "📍 <b>In class now</b> (until {end})",
     "teacher_next_class_today": "🕒 <b>Next class today:</b> at {start} · room {room}",
     "teacher_next_class_today_no_room": "🕒 <b>Next class today:</b> at {start}",
-    "smart_search_multiple_teachers": "🧑‍🏫 <b>Multiple teachers found</b> — tap one to view:"
+    "smart_search_multiple_teachers": "🧑‍🏫 <b>Multiple teachers found</b> — tap one to view:",
+    "btn_referral_hub": "🎁 Rewards & Top",
+    "btn_exam_checklist": "✅ Session tracker",
+    "btn_invite_friend": "📤 Invite a classmate",
+    "btn_claim_gost_bonus": "🎁 Claim +1 GOST report",
+    "btn_share_session_closed": "🎉 Share victory",
+    "share_referral_invite_text": "Here is our Voenmeh schedule & exam autopilot ({group}) in Telegram 👇",
+    "referral_reward_themes": "🎉 <b>Your first friend joined via your invite!</b>\n\n✨ All <b>27 themes</b> are now unlocked permanently (⚙️ More → 🎨 Themes).",
+    "referral_reward_gost": "🏆 <b>3 classmates joined via your link!</b>\n\n🎁 You unlocked <b>+1 free GOST 7.32 lab report</b> in @auditorium_404_bot — tap below:",
+    "evening_theme_teaser": "🎨 Tired of the default look? Try <b>27 custom themes</b> in <i>⚙️ More → 🎨 Themes</i>.",
+    "drip_day2_search": "💡 <b>Quick tip:</b> just type a teacher's surname, group code, or room directly in chat to get their schedule in 1 second.",
+    "drip_day4_themes": "🎨 <b>Customize your bot!</b>\n84% of students switch themes right away in <i>⚙️ More → 🎨 Themes</i>. Invite 1 friend in <i>⚙️ More → 🎁 Rewards & Top</i> to unlock all 27 themes."
 }

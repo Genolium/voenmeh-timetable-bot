@@ -42,6 +42,12 @@ class User(Base):
     # Источник привлечения (UTM / deep-link payload из /start <source>, first-touch)
     acq_source: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
+    # Рост и реферальная программа («Активити» / «Парник» / чек-лист сессии)
+    referred_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    unlocked_all_themes: Mapped[bool] = mapped_column(Boolean, default=False, server_default="f", nullable=False)
+    drip_stage: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    passed_exams_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     # Индексы для оптимизации частых запросов
     __table_args__ = (
         Index("idx_user_group", "group"),  # Для поиска по группам
@@ -64,6 +70,7 @@ class User(Base):
         ),  # Для рассылок активным пользователям
         Index("idx_user_theme", "theme"),  # Для поиска по теме
         Index("idx_user_acq_source", "acq_source"),  # Для аналитики источников привлечения
+        Index("idx_user_referred_by", "referred_by"),  # Для подсчёта рефералов
     )
 
 
