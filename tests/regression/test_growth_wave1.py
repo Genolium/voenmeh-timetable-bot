@@ -121,7 +121,7 @@ class TestTeacherSearchAndNowBanner:
         )
         assert tm.find_teachers("Артем") == ["Артёмов А.А."]
         assert tm.find_teachers("ИвановИИ") == ["Иванов И.И."]
-        assert tm.find_teachers("А. ") == []
+        assert tm.find_teachers("  я  ") == []
         assert tm.find_teachers_fuzzy("А", limit=3) == []
         assert "Иванов И.И." in tm.find_teachers_fuzzy("Ивонов", limit=3, score_cutoff=65)
 
@@ -215,6 +215,13 @@ class TestTeacherSearchAndNowBanner:
         assert dm.dialog_data[DialogDataKeys.TEACHER_NAME] == "Иванов И.И."
         dm.switch_to.assert_awaited_with(FindMenu.view_result)
 
+        # ASCII total miss -> not found
+        dm.dialog_data = {}
+        msg_lat_miss = AsyncMock(text="Zzzqqq")
+        msg_lat_miss.from_user = SimpleNamespace(id=5)
+        await on_teacher_input(msg_lat_miss, MagicMock(), dm)
+        msg_lat_miss.answer.assert_awaited_once_with("find_teacher_not_found")
+
 
 class TestSmartSearchRouter:
     def test_resolve_smart_query(self):
@@ -226,7 +233,7 @@ class TestSmartSearchRouter:
                     "Сидоров С.С.": [],
                     "Сидорова М.П.": [],
                 },
-                "__classrooms_index__": {"322*": [], "418": [], "418а": []},
+                "__classrooms_index__": {"322*": [], "418": [], "418а": [], "101": [], "102": []},
             },
             redis_client=MagicMock(),
         )
@@ -235,6 +242,8 @@ class TestSmartSearchRouter:
         assert resolve_smart_query("о735б", tm) == ("group", ["О735Б"])
         assert resolve_smart_query("322", tm) == ("classroom", ["322*"])
         assert resolve_smart_query("418", tm) == ("classroom", ["418"])
+        assert resolve_smart_query("10", tm) is None
+        assert resolve_smart_query("999", tm) is None
         assert resolve_smart_query("Иванов", tm) == ("teacher", ["Иванов И.И."])
         assert resolve_smart_query("Ivanov", tm) == ("teacher", ["Иванов И.И."])
         assert resolve_smart_query("Ивонов", tm) == ("teacher", ["Иванов И.И."])
@@ -246,7 +255,7 @@ class TestSmartSearchRouter:
         tm = TimetableManager(
             {
                 "О735Б": {},
-                "ТЕСТ": {},
+                "ТЕСТ 1": {},
                 "__teachers_index__": {"Иванов И.И.": [], "Петров П.П.": [], "Петрова О.О.": []},
                 "__classrooms_index__": {"322*": []},
             },
@@ -274,8 +283,9 @@ class TestSmartSearchRouter:
         assert m_grp.answer.await_args.kwargs["reply_markup"] is not None
 
         # Non-shareable group -> reply_markup=None
-        m_nonshare = AsyncMock(text="ТЕСТ", from_user=SimpleNamespace(id=1))
-        await on_smart_chat_search(m_nonshare, manager=tm, user_data_manager=None)
+        m_nonshare = AsyncMock(text="О735Б", from_user=SimpleNamespace(id=1))
+        with patch("bot.handlers.smart_search_router.is_shareable_group", return_value=False):
+            await on_smart_chat_search(m_nonshare, manager=tm, user_data_manager=None)
         assert m_nonshare.answer.await_args.kwargs["reply_markup"] is None
 
         # Classroom match
@@ -455,3 +465,23 @@ class TestSocialProofVibesAndUxImprovements:
         ):
             await morning_summary_broadcast(udm, tm)
             mock_send2.send.assert_called_once()
+
+        # get_exam_schedule returns None -> skipped cleanly
+        tm.get_exam_schedule = AsyncMock(return_value=None)
+        with (
+            patch("bot.scheduler._safe_group_chat_rows", new=AsyncMock(return_value=[])),
+            patch("bot.scheduler._fetch_window_weather", new=AsyncMock(return_value=None)),
+            patch("bot.scheduler.send_message_task") as mock_send3,
+        ):
+            await morning_summary_broadcast(udm, tm)
+            mock_send3.send.assert_called_once()
+
+        # manager without get_exam_schedule attribute
+        tm_no_exams = SimpleNamespace(redis=None, get_schedule_for_day=tm.get_schedule_for_day)
+        with (
+            patch("bot.scheduler._safe_group_chat_rows", new=AsyncMock(return_value=[])),
+            patch("bot.scheduler._fetch_window_weather", new=AsyncMock(return_value=None)),
+            patch("bot.scheduler.send_message_task") as mock_send4,
+        ):
+            await morning_summary_broadcast(udm, tm_no_exams)
+            mock_send4.send.assert_called_once()

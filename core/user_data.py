@@ -724,10 +724,9 @@ class UserDataManager:
         counts: Dict[str, int] = {}
         cleaned: List[Tuple[int, str, str]] = []
         for uid, grp, lang in rows:
-            clean_grp = str(grp or "").strip()
-            if clean_grp:
-                counts[clean_grp] = counts.get(clean_grp, 0) + 1
-                cleaned.append((int(uid), clean_grp, str(lang or "ru")))
+            clean_grp = str(grp).strip()
+            counts[clean_grp] = counts.get(clean_grp, 0) + 1
+            cleaned.append((int(uid), clean_grp, str(lang or "ru")))
         return [(uid, grp, counts[grp], lang) for uid, grp, lang in cleaned if counts[grp] <= max_group_size]
 
     async def get_students_with_groups(self) -> List[Tuple[int, Optional[str]]]:

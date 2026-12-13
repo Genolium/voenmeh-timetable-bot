@@ -56,7 +56,7 @@ def resolve_smart_query(raw_text: str, manager: TimetableManager) -> tuple[str, 
         if not teachers and clean.isascii():
             teachers = manager.find_teachers(transliterate_failed_search(clean))
         if not teachers and len(clean) >= 4:
-            teachers = manager.find_teachers_fuzzy(clean, limit=5, score_cutoff=80)
+            teachers = manager.find_teachers_fuzzy(clean, limit=5, score_cutoff=74)
         if teachers:
             return "teacher", teachers[:5]
 
