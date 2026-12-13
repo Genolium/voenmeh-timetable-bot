@@ -436,5 +436,18 @@
     "image_exams_header": "Экзамены",
     "image_exams_session": "Зимняя сессия",
     "image_exams_eyebrow": "Зимняя сессия 2026/27",
-    "image_exams_good_luck": "Удачи на сессии!"
+    "image_exams_good_luck": "Удачи на сессии!",
+    "btn_add_to_group_chat": "➕ В беседу группы",
+    "btn_themes_short": "🎨 Темы",
+    "btn_share_teacher": "📤 Поделиться",
+    "btn_send_to_chat": "💬 В любой чат",
+    "share_teacher_text": "Расписание преподавателя {teacher} в боте ВОЕНМЕХа 👇",
+    "smart_search_hint": "💡 <b>Лайфхак:</b> просто напиши фамилию преподавателя, номер группы или аудиторию прямо в чат — найду за 1 секунду.",
+    "social_proof_group": "👥 В группе <b>{group}</b> уже <b>{count}</b> студ. в боте.",
+    "social_proof_group_rank": "🔥 В группе <b>{group}</b> уже <b>{count}</b> студ. в боте (<b>#{rank}</b> в ВОЕНМЕХе).",
+    "teacher_now_in_class": "📍 <b>Сейчас на паре:</b> ауд. {room} (до {end})",
+    "teacher_now_in_class_no_room": "📍 <b>Сейчас на паре</b> (до {end})",
+    "teacher_next_class_today": "🕒 <b>Следующая пара:</b> в {start} · ауд. {room}",
+    "teacher_next_class_today_no_room": "🕒 <b>Следующая пара:</b> в {start}",
+    "smart_search_multiple_teachers": "🧑‍🏫 <b>Найдено несколько преподавателей</b> — нажмите, чтобы открыть:"
 }

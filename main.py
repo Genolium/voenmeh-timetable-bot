@@ -575,7 +575,10 @@ async def main():
     # Обработчик отмены генерации изображений (строго fail-closed: только для ADMIN_IDS)
     if ADMIN_IDS:
         dp.callback_query.register(on_cancel_generation, F.data == "cancel_generation", F.from_user.id.in_(ADMIN_IDS))
-    # Времено отключено: кнопки "полное качество" и проверка подписки
+    # Fallback smart chat search registered after dialogs and commands
+    from bot.handlers.smart_search_router import smart_search_router
+
+    dp.include_router(smart_search_router)
 
     logging.info("Запуск бота, планировщика и сервера метрик и webhooks Alertmanager...")
     background_tasks: list[asyncio.Task[Any]] = []

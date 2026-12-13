@@ -8,9 +8,10 @@ from typing import Any
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command, CommandObject
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from core.bot_identity import decode_group_deeplink_payload
 from core.config import ADMIN_IDS
 from core.group_chat_manager import ALLOWED_GROUP_SETTINGS, GroupChatManager
 from core.manager import TimetableManager
@@ -119,6 +120,58 @@ async def on_group_migrated(message: Message, session_factory: Any) -> None:
         await gcm.migrate_chat(message.chat.id, message.migrate_to_chat_id)
 
 
+async def _can_configure_group_chat(message: Message, bot: Bot) -> bool:
+    """Проверяет право пользователя на настройку рассылки в беседе."""
+    sender_chat = getattr(message, "sender_chat", None)
+    if sender_chat is not None and sender_chat.id == message.chat.id:
+        return True
+    if not message.from_user:
+        return False
+    if not await _is_chat_admin(bot, message.chat.id, message.from_user.id):
+        await message.reply("⚠️ Настраивать рассылку группы может только администратор чата.")
+        return False
+    return True
+
+
+@group_chat_router.message(F.chat.type.in_(_GROUP_CHAT_TYPES), CommandStart())
+async def on_group_start_command(
+    message: Message,
+    command: CommandObject,
+    bot: Bot,
+    session_factory: Any,
+    manager: TimetableManager,
+) -> None:
+    """Автопривязка группы при добавлении бота в беседу по `?startgroup=grp_...`."""
+    if not await _can_configure_group_chat(message, bot):
+        return
+    raw_arg = (command.args or "").strip()[:64]
+    schedules = getattr(manager, "_schedules", {}) or {}
+    resolved = decode_group_deeplink_payload(raw_arg, schedules.keys()) if raw_arg else None
+    if not resolved and raw_arg:
+        norm = normalize_group_name(raw_arg)
+        if norm and norm in schedules:
+            resolved = norm
+    if resolved:
+        gcm = GroupChatManager(session_factory)
+        chat_cfg = await gcm.set_target_group(
+            message.chat.id,
+            resolved,
+            title=getattr(message.chat, "title", None),
+        )
+        await message.reply(
+            _format_group_control_text(chat_cfg),
+            reply_markup=_build_group_control_markup(chat_cfg),
+            parse_mode="HTML",
+        )
+        return
+    await message.reply(
+        "👋 Бот расписания ВОЕНМЕХа подключён к беседе.\n"
+        "📌 Чтобы привязать группу для утренних и вечерних сводок, напишите:\n"
+        "<code>/group О735Б</code>",
+        parse_mode="HTML",
+    )
+
+
 @group_chat_router.message(F.chat.type.in_(_GROUP_CHAT_TYPES), Command("group"))
 async def on_group_command(
     message: Message,
@@ -128,14 +181,8 @@ async def on_group_command(
     manager: TimetableManager,
 ) -> None:
     """Привязка учебной группы и пульт управления рассылками чата."""
-    sender_chat = getattr(message, "sender_chat", None)
-    is_anonymous_admin = bool(sender_chat is not None and sender_chat.id == message.chat.id)
-    if not is_anonymous_admin:
-        if not message.from_user:
-            return
-        if not await _is_chat_admin(bot, message.chat.id, message.from_user.id):
-            await message.reply("⚠️ Настраивать рассылку группы может только администратор чата.")
-            return
+    if not await _can_configure_group_chat(message, bot):
+        return
 
     gcm = GroupChatManager(session_factory)
     raw_arg = (command.args or "").strip()[:64]

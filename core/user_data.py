@@ -688,6 +688,48 @@ class UserDataManager:
                 if row.group and row.group.strip()
             ]
 
+    async def get_group_social_stats(self, group: str) -> Tuple[int, int]:
+        """Возвращает (кол-во живых студентов группы в боте, место группы в рейтинге вуза)."""
+        target = str(group or "").strip().upper()
+        if not target:
+            return 0, 0
+        async with self.async_session_maker() as session:
+            stmt = (
+                select(func.upper(User.group).label("grp"), func.count(User.user_id).label("cnt"))
+                .where(
+                    User.is_blocked.is_(False),
+                    User.group.isnot(None),
+                    User.group != "",
+                    or_(User.user_type != "teacher", User.user_type.is_(None)),
+                )
+                .group_by(func.upper(User.group))
+                .order_by(func.count(User.user_id).desc(), func.upper(User.group).asc())
+            )
+            rows = (await session.execute(stmt)).all()
+        for rank, row in enumerate(rows, 1):
+            if str(row.grp) == target:
+                return int(row.cnt), rank
+        return 0, 0
+
+    async def get_small_groups_students(self, max_group_size: int = 7) -> List[Tuple[int, str, int, str]]:
+        """Возвращает живых студентов из небольших групп (<= max_group_size) для привязки бесед."""
+        async with self.async_session_maker() as session:
+            stmt = select(User.user_id, User.group, User.language).where(
+                User.is_blocked.is_(False),
+                User.group.isnot(None),
+                User.group != "",
+                or_(User.user_type != "teacher", User.user_type.is_(None)),
+            )
+            rows = (await session.execute(stmt)).all()
+        counts: Dict[str, int] = {}
+        cleaned: List[Tuple[int, str, str]] = []
+        for uid, grp, lang in rows:
+            clean_grp = str(grp or "").strip()
+            if clean_grp:
+                counts[clean_grp] = counts.get(clean_grp, 0) + 1
+                cleaned.append((int(uid), clean_grp, str(lang or "ru")))
+        return [(uid, grp, counts[grp], lang) for uid, grp, lang in cleaned if counts[grp] <= max_group_size]
+
     async def get_students_with_groups(self) -> List[Tuple[int, Optional[str]]]:
         """Получает только студентов с группами (без преподавателей)."""
         async with self.async_session_maker() as session:

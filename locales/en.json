@@ -436,5 +436,18 @@
     "image_exams_header": "Exams",
     "image_exams_session": "Winter session",
     "image_exams_eyebrow": "Winter session 2026/27",
-    "image_exams_good_luck": "Good luck with exams!"
+    "image_exams_good_luck": "Good luck with exams!",
+    "btn_add_to_group_chat": "➕ Add to group chat",
+    "btn_themes_short": "🎨 Themes",
+    "btn_share_teacher": "📤 Share",
+    "btn_send_to_chat": "💬 Send to chat",
+    "share_teacher_text": "Schedule for {teacher} in Voenmeh Timetable Bot 👇",
+    "smart_search_hint": "💡 <b>Tip:</b> just type a teacher's surname, group code, or room directly in chat to search in 1 second.",
+    "social_proof_group": "👥 Group <b>{group}</b> already has <b>{count}</b> students in the bot.",
+    "social_proof_group_rank": "🔥 Group <b>{group}</b> already has <b>{count}</b> students in the bot (<b>#{rank}</b> at Voenmeh).",
+    "teacher_now_in_class": "📍 <b>In class now:</b> room {room} (until {end})",
+    "teacher_now_in_class_no_room": "📍 <b>In class now</b> (until {end})",
+    "teacher_next_class_today": "🕒 <b>Next class today:</b> at {start} · room {room}",
+    "teacher_next_class_today_no_room": "🕒 <b>Next class today:</b> at {start}",
+    "smart_search_multiple_teachers": "🧑‍🏫 <b>Multiple teachers found</b> — tap one to view:"
 }

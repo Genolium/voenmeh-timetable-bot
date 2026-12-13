@@ -26,7 +26,7 @@ from bot.text_formatters import (
     format_teacher_schedule_text,
     generate_dynamic_header,
 )
-from core.bot_identity import build_group_deeplink, build_group_share_url, is_shareable_group
+from core.bot_identity import build_group_deeplink, build_group_share_url, build_startgroup_url, is_shareable_group
 from core.config import (
     GOST_REPORT_BOT_MENU_URL,
     MEDIA_PATH,
@@ -373,6 +373,9 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
         "show_exams_btn": bool(is_group_target and is_shareable_group(str(group))),
         "show_session_exams": bool(is_session_period and is_group_target and is_shareable_group(str(group))),
         "btn_share_group": _("btn_share_group"),
+        "btn_add_to_group_chat": _("btn_add_to_group_chat"),
+        "btn_themes_short": _("btn_themes_short"),
+        "startgroup_url": build_startgroup_url(str(group)),
         "show_share_group": bool(is_group_target and is_shareable_group(str(group))),
         "btn_back": _("btn_back"),
         "more_title": _("more_title"),
@@ -991,6 +994,10 @@ async def on_find_click(callback: CallbackQuery, button: Button, manager: Dialog
     await manager.start(FindMenu.choice)
 
 
+async def on_open_themes_click(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    await manager.start(SettingsMenu.choose_theme)
+
+
 async def on_customize_click(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
     await manager.switch_to(Schedule.customize)
 
@@ -1059,12 +1066,14 @@ async def get_customize_data(dialog_manager: DialogManager, **kwargs: Any) -> di
             elif rtype == "custom_lesson":
                 summary_lines.append(f"• ➕ {r.get('day_name')} {r.get('start_time')} — {subj}")
 
+    selected_note_subj = str(ctx.dialog_data.get("customize_note_subject") or "").strip()
     return {
         "customize_group": html.escape(group),
         "customize_summary": "\n".join(summary_lines),
         "subjects": subject_items,
         "has_rules": bool(rules),
         "subjects_hint": ", ".join(html.escape(s) for s in all_subjects[:8]),
+        "note_subject_suffix": f": {html.escape(selected_note_subj)}" if selected_note_subj else "",
     }
 
 
@@ -1114,16 +1123,32 @@ async def on_reset_custom_rules(callback: CallbackQuery, button: Button, manager
         await callback.answer()
 
 
+async def on_select_note_subject(callback: CallbackQuery, widget: Any, manager: DialogManager, item_id: str) -> None:
+    ctx = manager.current_context()
+    subjects: list[str] = list(ctx.dialog_data.get("customize_subjects") or [])  # type: ignore[arg-type]
+    try:
+        subj = subjects[int(item_id)]
+    except (ValueError, IndexError):
+        await callback.answer("Предмет не найден", show_alert=True)
+        return
+    ctx.dialog_data["customize_note_subject"] = subj
+    await manager.switch_to(Schedule.customize_note_input)
+
+
 async def on_custom_note_input(message: Message, message_input: MessageInput, manager: DialogManager) -> None:
     raw = (message.text or "").strip()
-    if "|" not in raw:
+    ctx = manager.current_context()
+    selected_subj = str(ctx.dialog_data.get("customize_note_subject") or "").strip()
+    if "|" in raw:
+        subj_part, note_part = [p.strip() for p in raw.split("|", 1)]
+    elif selected_subj and raw:
+        subj_part, note_part = selected_subj, raw
+    else:
         await message.reply("Формат: <code>Предмет | Текст заметки</code>", parse_mode="HTML")
         return
-    subj_part, note_part = [p.strip() for p in raw.split("|", 1)]
     if not subj_part or not note_part:
         await message.reply("Укажите и предмет, и текст заметки.", parse_mode="HTML")
         return
-    ctx = manager.current_context()
     group = str(ctx.dialog_data.get(DialogDataKeys.GROUP) or "")
     subjects: list[str] = list(ctx.dialog_data.get("customize_subjects") or [])  # type: ignore[arg-type]
     matched = next((s for s in subjects if subj_part.lower() in s.lower()), subj_part)
@@ -1133,6 +1158,7 @@ async def on_custom_note_input(message: Message, message_input: MessageInput, ma
         await message.reply("❌ Не удалось сохранить заметку.")
         return
     await rules_mgr.add_note(user_id, group, matched, note_part)
+    ctx.dialog_data.pop("customize_note_subject", None)
     track_event(manager.middleware_data, user_id, "domain", "lesson_rules", "lesson_rule_created", {"rule_type": "note"})
     await message.reply(f"✅ Заметка для <b>{html.escape(matched)}</b> сохранена.", parse_mode="HTML")
     await manager.switch_to(Schedule.customize)
@@ -1456,47 +1482,35 @@ schedul_dialog_windows = [
     ),
     Window(
         Format("{more_title}"),
-        Column(
+        Row(
+            Button(Format("{btn_themes_short}"), id="more_themes_btn", on_click=on_open_themes_click),
+            Button(Format("{btn_settings}"), id=WidgetIds.SETTINGS, on_click=on_settings_click),
+        ),
+        Row(
             Button(
                 Format("{btn_exams}"),
                 id="show_exams_btn",
                 on_click=on_exams_click,
                 when=_when_show_exams_btn,
             ),
-            Button(
-                Format("{btn_text_week}"),
-                id="week_as_text",
-                on_click=on_text_week_click,
-            ),
-            Button(
-                Format("{btn_export_ics}"),
-                id="export_ics",
-                on_click=on_export_ics_click,
-            ),
-            Button(
-                Format("{btn_customize}"),
-                id="customize_schedule",
-                on_click=on_customize_click,
-            ),
-            Button(
-                Format("{btn_share_group}"),
-                id="share_group_btn",
-                on_click=on_share_group_click,
-                when=_when_show_share_group,
-            ),
-            Button(
-                Format("{btn_change_group}"),
-                id=WidgetIds.CHANGE_GROUP,
-                on_click=on_change_group_click,
-            ),
+            Button(Format("{btn_text_week}"), id="week_as_text", on_click=on_text_week_click),
+        ),
+        Row(
+            Button(Format("{btn_export_ics}"), id="export_ics", on_click=on_export_ics_click),
+            Button(Format("{btn_customize}"), id="customize_schedule", on_click=on_customize_click),
+        ),
+        Row(
+            Button(Format("{btn_share_group}"), id="share_group_btn", on_click=on_share_group_click),
+            Url(Format("{btn_add_to_group_chat}"), Format("{startgroup_url}"), id="add_to_group_chat_url"),
+            when=_when_show_share_group,
+        ),
+        Row(
+            Button(Format("{btn_change_group}"), id=WidgetIds.CHANGE_GROUP, on_click=on_change_group_click),
             Url(Format("{btn_news}"), Format("{news_url}"), id="news_url"),
+        ),
+        Row(
             Button(Format("{btn_help}"), id="help_btn", on_click=on_help_click),
             Button(Format("{btn_feedback}"), id="feedback_btn", on_click=on_feedback_click),
-            Button(
-                Format("{btn_settings}"),
-                id=WidgetIds.SETTINGS,
-                on_click=on_settings_click,
-            ),
         ),
         SwitchTo(Format("{btn_back}"), id="more_back", state=Schedule.view),
         LinkPreview(is_disabled=True),
@@ -1545,7 +1559,7 @@ schedul_dialog_windows = [
         ),
         Column(
             SwitchTo(Const("🚫 Скрыть / вернуть предмет"), id="to_cust_hide", state=Schedule.customize_hide),
-            SwitchTo(Const("📝 Добавить заметку к паре"), id="to_cust_note", state=Schedule.customize_note_input),
+            SwitchTo(Const("📝 Добавить заметку к паре"), id="to_cust_note", state=Schedule.customize_note_subject),
             SwitchTo(Const("➕ Добавить свою пару"), id="to_cust_add", state=Schedule.customize_add_input),
             Button(Const("↺ Сбросить все правки"), id="reset_custom_rules", on_click=on_reset_custom_rules, when="has_rules"),
         ),
@@ -1573,11 +1587,26 @@ schedul_dialog_windows = [
         parse_mode="HTML",
     ),
     Window(
+        Format("📝 <b>Заметка к паре ({customize_group})</b>\n\nВыберите предмет:"),
+        Column(
+            Select(
+                Format("📌 {item[short]}"),
+                id="pick_note_subj",
+                item_id_getter=lambda item: item["idx"],
+                items="subjects",
+                on_click=on_select_note_subject,
+            )
+        ),
+        SwitchTo(Const("◀️ Назад"), id="cust_note_subj_back", state=Schedule.customize),
+        state=Schedule.customize_note_subject,
+        getter=get_customize_data,
+        parse_mode="HTML",
+    ),
+    Window(
         Format(
-            "📝 <b>Заметка к паре</b>\n\n"
-            "Отправьте сообщение в формате:\n"
-            "<code>Предмет | Текст заметки</code>\n\n"
-            "Например: <code>Физика | 2 подгруппа, лаба №3</code>\n"
+            "📝 <b>Заметка к паре{note_subject_suffix}</b>\n\n"
+            "Просто отправьте текст заметки (или <code>Предмет | Текст</code>).\n"
+            "Например: <code>2 подгруппа, лаба №3</code>\n\n"
             "<i>Предметы группы: {subjects_hint}</i>"
         ),
         MessageInput(on_custom_note_input, content_types=[ContentType.TEXT]),

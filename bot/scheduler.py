@@ -318,6 +318,15 @@ async def morning_summary_broadcast(user_data_manager: UserDataManager, timetabl
         return
 
     weather_cache: dict[tuple[int, int, str], dict[str, Any] | None] = {}
+    exam_data: dict[str, Any] | None = None
+    get_exams = getattr(timetable_manager, "get_exam_schedule", None)
+    if callable(get_exams):
+        try:
+            raw_exams = await get_exams()
+            if isinstance(raw_exams, dict):
+                exam_data = raw_exams
+        except Exception:
+            exam_data = None
     logger.info(f"Утренняя рассылка ({target_time}): обработка {len(targets)} получателей")
     processed_count = 0
 
@@ -345,6 +354,14 @@ async def morning_summary_broadcast(user_data_manager: UserDataManager, timetabl
                 lessons=lessons or None,
                 target_date=today.date(),
             )
+            from core.summary_advisor import build_morning_vibe
+
+            vibe_line = build_morning_vibe(
+                today.date(),
+                exam_data=exam_data if user_type != "teacher" else None,
+                group=group_name,
+                lang=lang or "ru",
+            )
 
             if schedule_info and not schedule_info.get("error"):
                 if user_type == "teacher":
@@ -359,7 +376,7 @@ async def morning_summary_broadcast(user_data_manager: UserDataManager, timetabl
                 if user_id < 0
                 else get_footer_with_promo(lang)
             )
-            text = f"{intro_text}\n{schedule_text}{footer}"
+            text = f"{intro_text}{vibe_line}\n\n{schedule_text}{footer}"
             await asyncio.to_thread(send_message_task.send, user_id, text)
             TASKS_SENT_TO_QUEUE.labels(actor_name="send_message_task").inc()
             processed_count += 1
