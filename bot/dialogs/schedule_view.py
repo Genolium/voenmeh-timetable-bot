@@ -383,6 +383,7 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
         "btn_themes_short": _("btn_themes_short"),
         "btn_referral_hub": _("btn_referral_hub"),
         "btn_exam_checklist": _("btn_exam_checklist"),
+        "btn_wrapped": _("btn_wrapped"),
         "startgroup_url": build_startgroup_url(str(group)),
         "show_share_group": bool(is_group_target and is_shareable_group(str(group))),
         "btn_back": _("btn_back"),
@@ -1337,6 +1338,36 @@ async def on_exams_click(callback: CallbackQuery, button: Button, manager: Dialo
     await cb_msg.answer(text, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
 
 
+async def on_wrapped_click(callback: CallbackQuery, button: Button, manager: DialogManager) -> None:
+    """Ставит в очередь персональную карточку Voenmeh Wrapped 2026."""
+    from bot.tasks import send_wrapped_card_task
+
+    ctx = manager.current_context()
+    group = str(ctx.dialog_data.get(DialogDataKeys.GROUP) or "").strip().upper()
+    user_id = callback.from_user.id if callback.from_user else None
+    if not user_id or not group or not is_shareable_group(group):
+        await callback.answer("Недоступно для этой цели", show_alert=True)
+        return
+
+    udm = manager.middleware_data.get("user_data_manager")
+    lang = "ru"
+    theme = "standard"
+    grp_cnt, grp_rank, passed_cnt = 0, 0, 0
+    if udm:
+        lang = (await udm.get_user_language(user_id)) or "ru"
+        theme = (await udm.get_user_theme(user_id)) or "standard"
+        gs = await udm.get_group_social_stats(group)
+        if isinstance(gs, tuple) and len(gs) == 2:
+            grp_cnt, grp_rank = int(gs[0]), int(gs[1])
+        passed = await udm.get_passed_exams(user_id)
+        if isinstance(passed, list):
+            passed_cnt = len(passed)
+
+    track_event(manager.middleware_data, user_id, "domain", "wrapped", "wrapped_requested", {"group": group})
+    send_wrapped_card_task.send(user_id, group, theme, lang, grp_cnt, grp_rank, passed_cnt)
+    await callback.answer(i18n.get("wrapped_generating_notice", lang=lang))
+
+
 def _when_has_lessons(data: dict, widget: object, manager: object) -> bool:
     return bool(data.get("has_lessons"))
 
@@ -1644,6 +1675,10 @@ schedul_dialog_windows = [
         Row(
             Button(Format("{btn_export_ics}"), id="export_ics", on_click=on_export_ics_click),
             Button(Format("{btn_customize}"), id="customize_schedule", on_click=on_customize_click),
+        ),
+        Row(
+            Button(Format("{btn_wrapped}"), id="open_wrapped", on_click=on_wrapped_click),
+            when=_when_show_share_group,
         ),
         Row(
             Button(Format("{btn_share_group}"), id="share_group_btn", on_click=on_share_group_click),
