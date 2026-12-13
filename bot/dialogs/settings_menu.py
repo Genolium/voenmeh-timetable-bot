@@ -194,7 +194,16 @@ async def on_lang_selected(callback: CallbackQuery, widget: Any, manager: Dialog
 
 
 async def _is_theme_subscribed(user_id: int, manager: DialogManager) -> bool:
-    """Проверяет подписку через единый механизм БД/legacy-канала."""
+    """Проверяет подписку (или реферальную разблокировку всех тем)."""
+    udm = manager.middleware_data.get("user_data_manager")
+    if udm and hasattr(udm, "has_unlocked_themes"):
+        try:
+            unlocked = await udm.has_unlocked_themes(user_id)
+            if unlocked is True:
+                return True
+        except Exception:
+            pass
+
     from core.config import SUBSCRIPTION_CHANNEL
     from core.subscription_filter import is_user_subscribed
 

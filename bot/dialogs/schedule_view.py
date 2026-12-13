@@ -26,7 +26,13 @@ from bot.text_formatters import (
     format_teacher_schedule_text,
     generate_dynamic_header,
 )
-from core.bot_identity import build_group_deeplink, build_group_share_url, build_startgroup_url, is_shareable_group
+from core.bot_identity import (
+    build_group_deeplink,
+    build_group_share_url,
+    build_referral_share_url,
+    build_startgroup_url,
+    is_shareable_group,
+)
 from core.config import (
     GOST_REPORT_BOT_MENU_URL,
     MEDIA_PATH,
@@ -375,6 +381,8 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
         "btn_share_group": _("btn_share_group"),
         "btn_add_to_group_chat": _("btn_add_to_group_chat"),
         "btn_themes_short": _("btn_themes_short"),
+        "btn_referral_hub": _("btn_referral_hub"),
+        "btn_exam_checklist": _("btn_exam_checklist"),
         "startgroup_url": build_startgroup_url(str(group)),
         "show_share_group": bool(is_group_target and is_shareable_group(str(group))),
         "btn_back": _("btn_back"),
@@ -1381,6 +1389,135 @@ async def on_inline_back(callback: CallbackQuery, dialog_manager: DialogManager)
         pass
 
 
+async def get_referral_hub_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[str, Any]:
+    """Готовит экран «Активити» (бонусы за приглашения) и «Битву групп Военмеха»."""
+    ctx = dialog_manager.current_context()
+    group = str(ctx.dialog_data.get(DialogDataKeys.GROUP) or "").strip().upper()
+    user_id = dialog_manager.event.from_user.id if dialog_manager.event and dialog_manager.event.from_user else 0
+    udm: Any = dialog_manager.middleware_data.get("user_data_manager")
+    lang = await udm.get_user_language(user_id) if (udm and user_id) else "ru"
+
+    stats = {"count": 0, "unlocked_themes": False, "gost_bonus_unlocked": False}
+    if udm and user_id and hasattr(udm, "get_referral_stats"):
+        raw = await udm.get_referral_stats(user_id)
+        if isinstance(raw, dict):
+            stats = raw
+
+    group_cnt, group_rank = 0, 0
+    if group and udm and hasattr(udm, "get_group_social_stats"):
+        raw_gs = await udm.get_group_social_stats(group)
+        if isinstance(raw_gs, tuple) and len(raw_gs) == 2:
+            group_cnt, group_rank = raw_gs
+
+    top_groups: list[tuple[str, int]] = []
+    if udm and hasattr(udm, "get_top_student_groups"):
+        raw_top = await udm.get_top_student_groups(10)
+        if isinstance(raw_top, list):
+            top_groups = raw_top
+
+    count = int(stats.get("count", 0))
+    themes_ok = "✅" if stats.get("unlocked_themes") else "⬜"
+    gost_ok = "✅" if stats.get("gost_bonus_unlocked") else "⬜"
+    rank_lines = "\n".join(
+        f"{idx}. <b>{html.escape(g)}</b> — {c} чел." + (" 👈 вы" if g.upper() == group else "")
+        for idx, (g, c) in enumerate(top_groups, 1)
+    )
+    if not rank_lines:
+        rank_lines = "<i>Рейтинг собирается...</i>"
+    group_pos = f"\n👥 Ваша группа <b>{html.escape(group)}</b>: <b>{group_cnt}</b> чел. (#{group_rank})\n" if group_cnt else ""
+
+    text = (
+        "🎁 <b>Бонусы за друзей и Битва групп</b>\n\n"
+        f"Приглашено друзей: <b>{count} / 3</b>\n"
+        f"{themes_ok} <b>1 друг</b> — все 27 тем оформления без подписки\n"
+        f"{gost_ok} <b>3 друга</b> — +1 бесплатная лаба по ГОСТ в @auditorium_404_bot\n"
+        f"{group_pos}\n"
+        f"🏆 <b>Битва групп ВОЕНМЕХа (Топ-10):</b>\n{rank_lines}"
+    )
+    return {
+        "referral_hub_text": text,
+        "referral_share_url": build_referral_share_url(user_id, group=group or None, lang=lang or "ru"),
+        "gost_bonus_unlocked": bool(stats.get("gost_bonus_unlocked")),
+        "gost_bonus_url": f"https://t.me/auditorium_404_bot?start=ref_bonus_{user_id}",
+        "btn_invite_friend": i18n.get("btn_invite_friend", lang=lang or "ru"),
+        "btn_claim_gost_bonus": i18n.get("btn_claim_gost_bonus", lang=lang or "ru"),
+        "btn_back": i18n.get("btn_back", lang=lang or "ru"),
+    }
+
+
+def _exam_item_key(ex: dict[str, Any]) -> str:
+    return f"{ex.get('date_iso', '')}:{ex.get('subject', '')}"[:64]
+
+
+async def get_exam_checklist_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[str, Any]:
+    """Готовит интерактивный чек-лист закрытия сессии с отметкой «✅ Сдал»."""
+    ctx = dialog_manager.current_context()
+    group = str(ctx.dialog_data.get(DialogDataKeys.GROUP) or "").strip().upper()
+    user_id = dialog_manager.event.from_user.id if dialog_manager.event and dialog_manager.event.from_user else 0
+    udm: Any = dialog_manager.middleware_data.get("user_data_manager")
+    tm: Any = dialog_manager.middleware_data.get("manager")
+    lang = await udm.get_user_language(user_id) if (udm and user_id) else "ru"
+
+    exam_data = await tm.get_exam_schedule() if (tm and hasattr(tm, "get_exam_schedule")) else None
+    entry = ((exam_data or {}).get("groups") or {}).get(group) if isinstance(exam_data, dict) else None
+    exams = list((entry or {}).get("exams") or [])
+
+    passed_keys = set(await udm.get_passed_exams(user_id) if (udm and user_id and hasattr(udm, "get_passed_exams")) else [])
+    items = []
+    for idx, ex in enumerate(exams):
+        key = _exam_item_key(ex)
+        is_done = key in passed_keys
+        subj = str(ex.get("subject") or "Экзамен")
+        short = f"{ex.get('date_label') or ex.get('date_iso', '')} · {subj}"
+        items.append({"idx": str(idx), "key": key, "label": short[:32], "is_done": is_done})
+    ctx.dialog_data["exam_checklist_keys"] = [it["key"] for it in items]
+
+    total = len(items)
+    done_cnt = sum(1 for it in items if it["is_done"])
+    all_done = total > 0 and done_cnt == total
+    if not items:
+        header = f"ℹ️ Для группы <b>{html.escape(group)}</b> экзамены пока не найдены."
+    elif all_done:
+        header = (
+            f"🎉 <b>Сессия закрыта! ({done_cnt}/{total})</b>\n\n"
+            f"Поздравляем, группа <b>{html.escape(group)}</b>! Поделись победой в чате 👇"
+        )
+    else:
+        header = (
+            f"✅ <b>Трекер сессии ({html.escape(group)})</b>\n\n"
+            f"Сдано: <b>{done_cnt} / {total}</b>\n"
+            f"<i>Нажимайте на экзамен после сдачи:</i>"
+        )
+
+    return {
+        "exam_checklist_text": header,
+        "exam_items": items,
+        "has_exams_checklist": bool(items),
+        "all_exams_passed": all_done,
+        "share_session_closed_url": build_exam_share_url(group, lang=lang or "ru"),
+        "btn_share_session_closed": i18n.get("btn_share_session_closed", lang=lang or "ru"),
+        "btn_back": i18n.get("btn_back", lang=lang or "ru"),
+    }
+
+
+async def on_toggle_exam_passed(callback: CallbackQuery, widget: Any, manager: DialogManager, item_id: str) -> None:
+    ctx = manager.current_context()
+    keys: list[str] = list(ctx.dialog_data.get("exam_checklist_keys") or [])  # type: ignore[arg-type]
+    try:
+        exam_key = keys[int(item_id)]
+    except (ValueError, IndexError):
+        await callback.answer("Экзамен не найден", show_alert=True)
+        return
+    udm: Any = manager.middleware_data.get("user_data_manager")
+    user_id = callback.from_user.id if callback.from_user else 0
+    if not udm or not user_id or not hasattr(udm, "toggle_passed_exam"):
+        await callback.answer("Недоступно", show_alert=True)
+        return
+    updated = await udm.toggle_passed_exam(user_id, exam_key)
+    track_event(manager.middleware_data, user_id, "domain", "exams", "exam_passed_toggled", {"done": exam_key in updated})
+    await callback.answer("✅ Отмечено как сданное!" if exam_key in updated else "⬜ Отметка снята")
+
+
 async def auto_delete_old_messages(manager: DialogManager, user_id: int, keep_last: int = 3) -> None:
     """
     Deprecated shim. Cleanup now handled by CleanupBot and middleware.
@@ -1485,6 +1622,15 @@ schedul_dialog_windows = [
         Row(
             Button(Format("{btn_themes_short}"), id="more_themes_btn", on_click=on_open_themes_click),
             Button(Format("{btn_settings}"), id=WidgetIds.SETTINGS, on_click=on_settings_click),
+        ),
+        Row(
+            SwitchTo(Format("{btn_referral_hub}"), id="more_referral_hub", state=Schedule.referral_hub),
+            SwitchTo(
+                Format("{btn_exam_checklist}"),
+                id="more_exam_checklist",
+                state=Schedule.exam_checklist,
+                when=_when_show_exams_btn,
+            ),
         ),
         Row(
             Button(
@@ -1627,6 +1773,47 @@ schedul_dialog_windows = [
         SwitchTo(Const("◀️ Отмена"), id="cust_add_back", state=Schedule.customize),
         state=Schedule.customize_add_input,
         parse_mode="HTML",
+    ),
+    Window(
+        Format("{referral_hub_text}"),
+        Row(
+            Url(Format("{btn_invite_friend}"), Format("{referral_share_url}"), id="ref_invite_url"),
+            Url(
+                Format("{btn_claim_gost_bonus}"),
+                Format("{gost_bonus_url}"),
+                id="ref_claim_gost_url",
+                when="gost_bonus_unlocked",
+            ),
+        ),
+        SwitchTo(Format("{btn_back}"), id="ref_hub_back", state=Schedule.more),
+        state=Schedule.referral_hub,
+        getter=get_referral_hub_data,
+        parse_mode="HTML",
+        link_preview_is_disabled=True,
+    ),
+    Window(
+        Format("{exam_checklist_text}"),
+        Column(
+            Select(
+                Jinja("{% if item.is_done %}✅ {{ item.label }}{% else %}⬜ {{ item.label }}{% endif %}"),
+                id="toggle_exam_passed",
+                item_id_getter=lambda item: item["idx"],
+                items="exam_items",
+                on_click=on_toggle_exam_passed,
+            ),
+            when="has_exams_checklist",
+        ),
+        Url(
+            Format("{btn_share_session_closed}"),
+            Format("{share_session_closed_url}"),
+            id="share_session_closed_url",
+            when="all_exams_passed",
+        ),
+        SwitchTo(Format("{btn_back}"), id="exam_checklist_back", state=Schedule.more),
+        state=Schedule.exam_checklist,
+        getter=get_exam_checklist_data,
+        parse_mode="HTML",
+        link_preview_is_disabled=True,
     ),
     # Окно гейта подписки временно отключено
 ]
