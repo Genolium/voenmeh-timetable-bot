@@ -165,7 +165,8 @@ class TestWave3WrappedEngineAndRenderer:
                 "Вторник": [
                     "bad",
                     {"subject": "Алгебра", "teachers": "Иванов И.И.", "room": "322*", "type": "Лек"},
-                    {"subject": "Алгебра", "teachers": "Иванов И.И.", "room": "кабинет не указан", "type": "Лаб"},
+                    {"subject": "Алгебра", "teachers": "Иванов И.И.", "room": "322*", "type": "Лек"},
+                    {"subject": "", "teachers": "", "room": "кабинет не указан", "type": "Лаб"},
                 ],
             },
         }
