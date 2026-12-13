@@ -1023,6 +1023,90 @@
       --notebook-card-text-light: #4d6496;
       --notebook-badge-time: #ffffff;
 
+      /* 🏆 VOENMEH GOLD (Секретная коллекция) */
+      --voenmeh_gold-odd-bg: #120d06;
+      --voenmeh_gold-odd-accent: #f5c542;
+      --voenmeh_gold-odd-badge-bg: #f5c542;
+      --voenmeh_gold-odd-badge-time: #1b1305;
+      --voenmeh_gold-odd-badge-caption: #fde68a;
+      --voenmeh_gold-odd-card-bg: rgba(30, 22, 10, 0.88);
+      --voenmeh_gold-odd-card-accent: #fbbf24;
+      --voenmeh_gold-odd-card-day-title: #fef3c7;
+      --voenmeh_gold-odd-card-border: 1.5px solid rgba(245, 197, 66, 0.36);
+      --voenmeh_gold-odd-card-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+      --voenmeh_gold-even-bg: #0e1324;
+      --voenmeh_gold-even-accent: #fbbf24;
+      --voenmeh_gold-even-badge-bg: #fbbf24;
+      --voenmeh_gold-even-badge-time: #111827;
+      --voenmeh_gold-even-badge-caption: #fde68a;
+      --voenmeh_gold-even-card-bg: rgba(17, 24, 39, 0.9);
+      --voenmeh_gold-even-card-accent: #f59e0b;
+      --voenmeh_gold-even-card-day-title: #fef3c7;
+      --voenmeh_gold-even-card-border: 1.5px solid rgba(251, 191, 36, 0.36);
+      --voenmeh_gold-even-card-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+      --voenmeh_gold-card-backdrop: blur(8px);
+      --voenmeh_gold-text-main: #fef3c7;
+      --voenmeh_gold-text-light: #e7c97f;
+      --voenmeh_gold-card-text: #fef9c3;
+      --voenmeh_gold-card-text-light: #d6c59a;
+      --voenmeh_gold-badge-time: #1b1305;
+
+      /* 🌌 AURORA (Секретная коллекция) */
+      --aurora-odd-bg: #051821;
+      --aurora-odd-accent: #2dd4bf;
+      --aurora-odd-badge-bg: #2dd4bf;
+      --aurora-odd-badge-time: #042f2e;
+      --aurora-odd-badge-caption: #99f6e4;
+      --aurora-odd-card-bg: rgba(7, 32, 43, 0.85);
+      --aurora-odd-card-accent: #5eead4;
+      --aurora-odd-card-day-title: #ccfbf1;
+      --aurora-odd-card-border: 1.5px solid rgba(45, 212, 191, 0.32);
+      --aurora-odd-card-shadow: 0 18px 40px rgba(2, 18, 28, 0.5);
+      --aurora-even-bg: #0a1428;
+      --aurora-even-accent: #a78bfa;
+      --aurora-even-badge-bg: #38bdf8;
+      --aurora-even-badge-time: #082f49;
+      --aurora-even-badge-caption: #bae6fd;
+      --aurora-even-card-bg: rgba(13, 24, 48, 0.86);
+      --aurora-even-card-accent: #7dd3fc;
+      --aurora-even-card-day-title: #e0f2fe;
+      --aurora-even-card-border: 1.5px solid rgba(56, 189, 248, 0.34);
+      --aurora-even-card-shadow: 0 18px 40px rgba(4, 10, 26, 0.52);
+      --aurora-card-backdrop: blur(10px);
+      --aurora-text-main: #ecfeff;
+      --aurora-text-light: #99f6e4;
+      --aurora-card-text: #f0fdfa;
+      --aurora-card-text-light: #94d2bd;
+      --aurora-badge-time: #042f2e;
+
+      /* 🚀 COSMOS 404 (Секретная коллекция) */
+      --cosmos_404-odd-bg: #09061a;
+      --cosmos_404-odd-accent: #f43f5e;
+      --cosmos_404-odd-badge-bg: #f43f5e;
+      --cosmos_404-odd-badge-time: #ffffff;
+      --cosmos_404-odd-badge-caption: #fda4af;
+      --cosmos_404-odd-card-bg: rgba(18, 12, 42, 0.88);
+      --cosmos_404-odd-card-accent: #fb7185;
+      --cosmos_404-odd-card-day-title: #ffe4e6;
+      --cosmos_404-odd-card-border: 1.5px solid rgba(244, 63, 94, 0.35);
+      --cosmos_404-odd-card-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+      --cosmos_404-even-bg: #07091f;
+      --cosmos_404-even-accent: #38bdf8;
+      --cosmos_404-even-badge-bg: #818cf8;
+      --cosmos_404-even-badge-time: #ffffff;
+      --cosmos_404-even-badge-caption: #c7d2fe;
+      --cosmos_404-even-card-bg: rgba(14, 18, 48, 0.88);
+      --cosmos_404-even-card-accent: #a5b4fc;
+      --cosmos_404-even-card-day-title: #e0e7ff;
+      --cosmos_404-even-card-border: 1.5px solid rgba(129, 140, 248, 0.35);
+      --cosmos_404-even-card-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+      --cosmos_404-card-backdrop: blur(10px);
+      --cosmos_404-text-main: #f8fafc;
+      --cosmos_404-text-light: #c4b5fd;
+      --cosmos_404-card-text: #f1f5f9;
+      --cosmos_404-card-text-light: #a5b4fc;
+      --cosmos_404-badge-time: #ffffff;
+
       /* Выбор темы на основе пользовательской настройки */
         {% set theme_prefix=user_theme if user_theme else 'standard' %}
 
@@ -1903,6 +1987,42 @@
     }
     body.theme-notebook .badge-time {
       border-radius: 1.2rem;
+    }
+
+    /* 🏆 VOENMEH GOLD */
+    body.theme-voenmeh_gold {
+      background:
+        radial-gradient(circle at 12% 14%, rgba(251, 191, 36, 0.24), transparent 46%),
+        radial-gradient(circle at 86% 84%, rgba(217, 119, 6, 0.22), transparent 48%),
+        linear-gradient(135deg, #0d0904 0%, #1d1407 52%, #110c04 100%) !important;
+    }
+    body.theme-voenmeh_gold .badge-time {
+      background: linear-gradient(135deg, #f59e0b 0%, #fde047 100%);
+      box-shadow: 0 10px 26px rgba(245, 158, 11, 0.35);
+    }
+
+    /* 🌌 AURORA */
+    body.theme-aurora {
+      background:
+        radial-gradient(circle at 18% 12%, rgba(45, 212, 191, 0.26), transparent 45%),
+        radial-gradient(circle at 82% 20%, rgba(167, 139, 250, 0.24), transparent 45%),
+        linear-gradient(145deg, #03131c 0%, #07202c 52%, #0a1428 100%) !important;
+    }
+    body.theme-aurora .badge-time {
+      background: linear-gradient(135deg, #14b8a6 0%, #38bdf8 100%);
+      box-shadow: 0 10px 26px rgba(20, 184, 166, 0.35);
+    }
+
+    /* 🚀 COSMOS 404 */
+    body.theme-cosmos_404 {
+      background:
+        radial-gradient(circle at 80% 15%, rgba(244, 63, 94, 0.26), transparent 44%),
+        radial-gradient(circle at 20% 82%, rgba(99, 102, 241, 0.28), transparent 48%),
+        linear-gradient(140deg, #070515 0%, #130b2e 55%, #070a1e 100%) !important;
+    }
+    body.theme-cosmos_404 .badge-time {
+      background: linear-gradient(135deg, #f43f5e 0%, #818cf8 100%);
+      box-shadow: 0 10px 28px rgba(244, 63, 94, 0.36);
     }
 
     /* --- 6. Адаптивность (Responsive Design) --- */

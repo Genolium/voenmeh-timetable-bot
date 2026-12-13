@@ -637,6 +637,47 @@ async def generate_exam_schedule_image(
     return await _render_html_to_png(html, f"EXAMS {group}", output_path, viewport_size=viewport_size)
 
 
+async def generate_wrapped_image(
+    stats: Dict[str, Any],
+    output_path: str,
+    *,
+    user_theme: Optional[str] = None,
+    lang: str = "ru",
+) -> bool:
+    """Рендерит вертикальную карточку Voenmeh Wrapped в теме пользователя через Playwright."""
+    try:
+        from core.themes import get_theme_meta
+
+        project_root = Path(__file__).resolve().parent.parent
+        env = Environment(loader=FileSystemLoader(str(project_root / "templates")), autoescape=select_autoescape())
+        template = env.get_template("wrapped_template.html")
+        current_lang = lang or "ru"
+        safe_theme = get_theme_meta(user_theme).id
+        week_slug = "even" if safe_theme == "orbit" else "odd"
+        font_family_body, font_family_header = _resolve_fonts(current_lang)
+        bg_data = "" if get_theme_meta(safe_theme).is_procedural else _get_bg_image_data(safe_theme, week_slug)
+
+        html = template.render(
+            stats=stats,
+            user_theme=safe_theme,
+            lang=current_lang,
+            bg_image=bg_data,
+            assets_base=(project_root / "assets").as_uri(),
+            font_family_body=font_family_body,
+            font_family_header=font_family_header,
+        )
+    except Exception as e:
+        logging.error(f"Ошибка при генерации карточки Wrapped: {e}")
+        return False
+
+    return await _render_html_to_png(
+        html,
+        f"WRAPPED {stats.get('group', '')}",
+        output_path,
+        viewport_size={"width": 1080, "height": 1350},
+    )
+
+
 async def shutdown_image_generator():
     """Закрывает persistent-браузер текущего event loop (если есть)."""
     try:

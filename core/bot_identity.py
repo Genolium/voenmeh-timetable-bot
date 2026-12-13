@@ -13,6 +13,7 @@ _BOT_USERNAME: str | None = None
 _FALLBACK_USERNAME = "voenmeh_bot"
 GROUP_DEEPLINK_PREFIX = "grp_"
 REFERRAL_DEEPLINK_PREFIX = "ref_"
+WRAPPED_DEEPLINK_PREFIX = "wrap_"
 
 
 def set_bot_username(username: str | None) -> None:
@@ -173,5 +174,39 @@ def build_referral_share_url(
     """Build `https://t.me/share/url?...` invite URL carrying the user's personal referral link."""
     deep_link = build_referral_deeplink(inviter_id, group=group, username=username)
     share_text = i18n.get("share_referral_invite_text", lang=lang, group=group or "ВОЕНМЕХ")
+    query = urlencode({"url": deep_link, "text": share_text})
+    return f"https://t.me/share/url?{query}"
+
+
+def encode_wrapped_deeplink_payload(group: str) -> str:
+    """Encode a group code into a `wrap_<base64url>` start payload."""
+    base_payload = encode_group_deeplink_payload(group)
+    if not base_payload:
+        return ""
+    return f"{WRAPPED_DEEPLINK_PREFIX}{base_payload[len(GROUP_DEEPLINK_PREFIX) :]}"
+
+
+def decode_wrapped_deeplink_payload(raw_args: str | None, available_groups: Iterable[str]) -> str | None:
+    """Decode `wrap_<payload>` against known schedules."""
+    raw = str(raw_args or "").strip()
+    if not raw.startswith(WRAPPED_DEEPLINK_PREFIX):
+        return None
+    token = raw[len(WRAPPED_DEEPLINK_PREFIX) :].strip()
+    return decode_group_deeplink_payload(f"{GROUP_DEEPLINK_PREFIX}{token}", available_groups)
+
+
+def build_wrapped_deeplink(group: str, username: str | None = None) -> str:
+    """Build `https://t.me/<bot>?start=wrap_<payload>` deep-link for Wrapped 2026."""
+    bot_user = (username or get_bot_username()).lstrip("@").strip()
+    payload = encode_wrapped_deeplink_payload(group)
+    if not payload:
+        return f"https://t.me/{bot_user}"
+    return f"https://t.me/{bot_user}?start={payload}"
+
+
+def build_wrapped_share_url(group: str, *, lang: str = "ru", username: str | None = None) -> str:
+    """Build `https://t.me/share/url?...` share link for Voenmeh Wrapped 2026."""
+    deep_link = build_wrapped_deeplink(group, username=username)
+    share_text = i18n.get("share_wrapped_text", lang=lang, group=group)
     query = urlencode({"url": deep_link, "text": share_text})
     return f"https://t.me/share/url?{query}"

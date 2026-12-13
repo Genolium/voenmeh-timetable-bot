@@ -460,5 +460,19 @@
     "referral_reward_gost": "🏆 <b>3 classmates joined via your link!</b>\n\n🎁 You unlocked <b>+1 free GOST 7.32 lab report</b> in @auditorium_404_bot — tap below:",
     "evening_theme_teaser": "🎨 Tired of the default look? Try <b>27 custom themes</b> in <i>⚙️ More → 🎨 Themes</i>.",
     "drip_day2_search": "💡 <b>Quick tip:</b> just type a teacher's surname, group code, or room directly in chat to get their schedule in 1 second.",
-    "drip_day4_themes": "🎨 <b>Customize your bot!</b>\n84% of students switch themes right away in <i>⚙️ More → 🎨 Themes</i>. Invite 1 friend in <i>⚙️ More → 🎁 Rewards & Top</i> to unlock all 27 themes."
+    "drip_day4_themes": "🎨 <b>Customize your bot!</b>\n84% of students switch themes right away in <i>⚙️ More → 🎨 Themes</i>. Invite 1 friend in <i>⚙️ More → 🎁 Rewards & Top</i> to unlock all 27 themes.",
+    "theme_cat_secret": "🗝 Secret",
+    "theme_voenmeh_gold_name": "Voenmeh Gold",
+    "theme_voenmeh_gold_desc": "Dark charcoal and gold prestige gradient",
+    "theme_aurora_name": "Aurora Borealis",
+    "theme_aurora_desc": "Teal and violet polar night glow",
+    "theme_cosmos_404_name": "Cosmos 404",
+    "theme_cosmos_404_desc": "Orbital neon for exam conquerors",
+    "theme_of_week_fmt": "⭐ Theme of the week: <b>{theme}</b>",
+    "share_wrapped_text": "Voenmeh Wrapped 2026 highlights for group {group} 👇 Open yours in 1 tap!",
+    "wrapped_deeplink_hint": "✨ <b>Voenmeh Wrapped 2026</b> is ready inside <i>⚙️ More → ✨ Semester Wrapped</i>!",
+    "btn_wrapped": "✨ Semester Wrapped",
+    "btn_share_wrapped": "📤 Share Wrapped",
+    "btn_inline_share": "💬 Send to chat",
+    "wrapped_generating_notice": "✨ Generating your Voenmeh Wrapped 2026 card — arriving in a few seconds!"
 }

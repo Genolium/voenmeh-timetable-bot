@@ -13,8 +13,11 @@ from core.themes import (
     DEFAULT_THEME,
     THEME_CATEGORIES,
     THEME_CATEGORY_BY_ID,
+    get_secret_theme_unlock_hint,
     get_theme_meta,
+    get_theme_of_the_week,
     get_themes_by_category,
+    is_secret_theme_unlocked,
     normalize_theme_category,
 )
 from core.user_data import UserDataManager
@@ -277,6 +280,31 @@ async def on_check_theme_subscription(callback: CallbackQuery, button: Button, m
             pass
 
 
+async def _get_user_secret_unlock_context(user_id: int, udm: Any) -> dict[str, Any]:
+    """Собирает данные пользователя для проверки разблокировки секретных тем."""
+    ctx: dict[str, Any] = {
+        "unlocked_all_themes": False,
+        "referral_count": 0,
+        "group_count": 0,
+        "passed_exams_count": 0,
+    }
+    if not udm or not user_id:
+        return ctx
+    ctx["unlocked_all_themes"] = (await udm.has_unlocked_themes(user_id)) is True
+    stats = await udm.get_referral_stats(user_id)
+    if isinstance(stats, dict):
+        ctx["referral_count"] = int(stats.get("count", 0))
+    grp = await udm.get_user_group(user_id)
+    if isinstance(grp, str) and grp:
+        gs = await udm.get_group_social_stats(grp)
+        if isinstance(gs, tuple) and len(gs) == 2:
+            ctx["group_count"] = int(gs[0])
+    passed = await udm.get_passed_exams(user_id)
+    if isinstance(passed, list):
+        ctx["passed_exams_count"] = len(passed)
+    return ctx
+
+
 async def on_theme_selected(callback: CallbackQuery, widget: Select, manager: DialogManager, item_id: str) -> None:
     """Сохраняет выбранную тему пользователя и возвращает в меню настроек."""
     try:
@@ -285,6 +313,13 @@ async def on_theme_selected(callback: CallbackQuery, widget: Select, manager: Di
         if not await _is_theme_subscribed(user_id, manager):
             await callback.answer("❌ Требуется подписка на канал", show_alert=True)
             return
+        meta = get_theme_meta(item_id)
+        if meta.is_secret and user_data_manager:
+            unlock_ctx = await _get_user_secret_unlock_context(user_id, user_data_manager)
+            if not is_secret_theme_unlocked(item_id, **unlock_ctx):
+                user_lang = await user_data_manager.get_user_language(user_id)
+                await callback.answer(get_secret_theme_unlock_hint(item_id, lang=user_lang), show_alert=True)
+                return
         if user_data_manager:
             # Гарантируем наличие пользователя в БД
             try:
@@ -363,15 +398,27 @@ async def get_theme_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[s
         for cat in THEME_CATEGORIES
     ]
 
-    themes = [
-        {
-            "id": t.id,
-            "name": _(t.name_key),
-            "description": _(t.desc_key),
-            "is_current": t.id == current_theme,
-        }
-        for t in get_themes_by_category(selected_category)
-    ]
+    unlock_ctx: dict[str, Any] | None = None
+    if selected_category == "secret":
+        unlock_ctx = await _get_user_secret_unlock_context(user_id, user_data_manager)
+
+    themes = []
+    for t in get_themes_by_category(selected_category):
+        t_name = _(t.name_key)
+        if t.is_secret and unlock_ctx is not None:
+            prefix = "🔓 " if is_secret_theme_unlocked(t.id, **unlock_ctx) else "🔒 "
+            t_name = f"{prefix}{t_name}"
+        themes.append(
+            {
+                "id": t.id,
+                "name": t_name,
+                "description": _(t.desc_key),
+                "is_current": t.id == current_theme,
+            }
+        )
+
+    totw = get_theme_of_the_week()
+    totw_line = _("theme_of_week_fmt", theme=_(totw.name_key))
     return {
         "current_theme": current_theme_name,
         "selected_category": selected_category,
@@ -380,7 +427,7 @@ async def get_theme_data(dialog_manager: DialogManager, **kwargs: Any) -> dict[s
         "themes": themes,
         "btn_back": _("btn_back"),
         "theme_select_title": _("theme_select_title"),
-        "theme_current_fmt": _("theme_current_fmt", current_theme=current_theme_name),
+        "theme_current_fmt": f"{_('theme_current_fmt', current_theme=current_theme_name)}\n{totw_line}",
         "theme_category_fmt": _("theme_category_fmt", category=selected_category_name),
         "theme_available_label": _("theme_available_label"),
     }

@@ -69,6 +69,8 @@ class Admin(StatesGroup):
     exam_broadcast_confirm = State()
     small_groups_broadcast_menu = State()
     small_groups_broadcast_confirm = State()
+    wrapped_broadcast_menu = State()
+    wrapped_broadcast_confirm = State()
     diagnostics_menu = State()
     cache_menu = State()
     enter_user_id = State()
