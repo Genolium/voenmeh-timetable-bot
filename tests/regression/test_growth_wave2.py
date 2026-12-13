@@ -207,6 +207,17 @@ class TestDialogsHubChecklistAndSchedulerDrip:
         assert "3 / 3" in hub_full["referral_hub_text"] and "👈 вы" in hub_full["referral_hub_text"]
         assert hub_full["gost_bonus_unlocked"] is True
 
+        # Non-matching mock/return types hit the safe fallback branches in get_referral_hub_data
+        udm_fallback = AsyncMock()
+        udm_fallback.get_user_language = AsyncMock(return_value="ru")
+        udm_fallback.get_referral_stats = AsyncMock(return_value=None)
+        udm_fallback.get_group_social_stats = AsyncMock(return_value=(1,))
+        udm_fallback.get_top_student_groups = AsyncMock(return_value=None)
+        dm.middleware_data = {"user_data_manager": udm_fallback}
+        hub_fb = await get_referral_hub_data(dm)
+        assert "Приглашено друзей: <b>0 / 3</b>" in hub_fb["referral_hub_text"]
+        assert "Рейтинг собирается" in hub_fb["referral_hub_text"]
+
         # 3. Exam checklist: no exams, partial passed, all passed, toggle handlers
         tm = MagicMock()
         tm.get_exam_schedule = AsyncMock(return_value=None)
