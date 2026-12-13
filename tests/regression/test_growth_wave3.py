@@ -155,13 +155,17 @@ class TestWave3WrappedEngineAndRenderer:
         assert empty["total_lessons"] == 0 and empty["group"] == "О735Б"
 
         sched = {
-            "odd": "invalid",
+            "odd": {
+                "Понедельник": [
+                    {"subject": "Физика", "teachers": "Петров П.П.", "room": "101", "type": "Пр"},
+                ]
+            },
             "even": {
                 "Понедельник": "invalid",
                 "Вторник": [
                     "bad",
                     {"subject": "Алгебра", "teachers": "Иванов И.И.", "room": "322*", "type": "Лек"},
-                    {"subject": "", "teachers": "", "room": "кабинет не указан", "type": "Лаб"},
+                    {"subject": "Алгебра", "teachers": "Иванов И.И.", "room": "кабинет не указан", "type": "Лаб"},
                 ],
             },
         }
@@ -215,9 +219,8 @@ class TestWave3WrappedEngineAndRenderer:
         dm = MagicMock(middleware_data={"manager": tm}, start=AsyncMock())
         msg = AsyncMock(from_user=SimpleNamespace(id=55, username="u", language_code="ru"))
 
-        with patch.object(start_command_handler, "__globals__", start_command_handler.__globals__):
-            dm.middleware_data["user_data_manager"] = udm
-            await start_command_handler(msg, dm, CommandObject(prefix="/", command="start", args=payload))
+        dm.middleware_data["user_data_manager"] = udm
+        await start_command_handler(msg, dm, CommandObject(prefix="/", command="start", args=payload))
 
         udm.set_user_acq_source.assert_awaited_with(55, "wrap:О735Б")
         msg.answer.assert_awaited()
@@ -331,16 +334,24 @@ class TestWave3TasksDialogsAndAdmin:
             patch.object(
                 tasks_mod,
                 "_deliver_exam_photo",
-                new=AsyncMock(side_effect=[("bad_request", ValueError("bad file")), ("ok", SimpleNamespace(photo=[]))]),
+                new=AsyncMock(
+                    side_effect=[
+                        ("bad_request", ValueError("bad file")),
+                        ("ok", SimpleNamespace(photo=[])),
+                        ("blocked", None),
+                    ]
+                ),
             ),
         ):
             with pytest.raises(ValueError, match="bad file"):
                 await tasks_mod._send_wrapped_card(1, "О735Б")
             await tasks_mod._send_wrapped_card(1, "О735Б")
+            await tasks_mod._send_wrapped_card(1, "О735Б")
 
         with patch.object(tasks_mod, "run_async") as mock_run:
             tasks_mod.send_wrapped_card_task.fn(1, "О735Б")
             mock_run.assert_called_once()
+            mock_run.call_args.args[0].close()
 
     @pytest.mark.asyncio
     async def test_schedule_view_on_wrapped_click(self):
@@ -386,6 +397,9 @@ class TestWave3TasksDialogsAndAdmin:
         assert d0["has_wrapped_targets"] is False
 
         cb = AsyncMock(from_user=SimpleNamespace(id=999))
+        with patch("bot.dialogs.admin_menu.send_wrapped_card_task") as mock_task:
+            await on_wrapped_test_self(cb, MagicMock(), dm_no_udm)
+            mock_task.send.assert_called_once_with(999, "О735Б", "standard", "ru", 0, 0, 0)
         await on_wrapped_confirm_send(cb, MagicMock(), dm_no_udm)
         assert "Нет" in cb.answer.await_args.args[0]
 
