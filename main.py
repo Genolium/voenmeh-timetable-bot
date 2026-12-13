@@ -49,7 +49,7 @@ from bot.scheduler import setup_scheduler
 from core.alert_webhook import run_alert_webhook_server
 
 # --- Импорты ядра ---
-from core.bot_identity import decode_group_deeplink_payload, set_bot_username
+from core.bot_identity import decode_group_deeplink_payload, decode_referral_deeplink_payload, set_bot_username
 from core.business_alerts import start_business_monitoring
 from core.config import ADMIN_IDS, settings
 from core.event_tracker import EventTracker, sanitize_acq_source, track_event
@@ -189,14 +189,24 @@ async def start_command_handler(message: Message, dialog_manager: DialogManager,
     try:
         raw_start_args = (command.args or "").strip() if command and getattr(command, "args", None) else ""
         timetable_manager = dialog_manager.middleware_data.get("manager")
+        schedules_dict = getattr(timetable_manager, "_schedules", None)
+        known_groups = schedules_dict.keys() if isinstance(schedules_dict, dict) else ()
         invited_group = (
-            decode_group_deeplink_payload(raw_start_args, timetable_manager._schedules.keys())
-            if raw_start_args.startswith("grp_")
-            and timetable_manager
-            and isinstance(getattr(timetable_manager, "_schedules", None), dict)
-            else None
+            decode_group_deeplink_payload(raw_start_args, known_groups) if raw_start_args.startswith("grp_") else None
         )
-        clean_source = sanitize_acq_source(f"grp:{invited_group}" if invited_group else raw_start_args)
+        ref_info = (
+            decode_referral_deeplink_payload(raw_start_args, known_groups) if raw_start_args.startswith("ref_") else None
+        )
+        inviter_id = ref_info[0] if ref_info else None
+        ref_group = ref_info[1] if ref_info else None
+        invited_group = invited_group or ref_group
+
+        if inviter_id:
+            clean_source = sanitize_acq_source(f"ref:{inviter_id}")
+        elif invited_group:
+            clean_source = sanitize_acq_source(f"grp:{invited_group}")
+        else:
+            clean_source = sanitize_acq_source(raw_start_args)
         if clean_source and hasattr(user_data_manager, "set_user_acq_source"):
             try:
                 maybe_coro = user_data_manager.set_user_acq_source(message.from_user.id, clean_source)
@@ -204,6 +214,51 @@ async def start_command_handler(message: Message, dialog_manager: DialogManager,
                     await maybe_coro
             except Exception:
                 logging.debug("Failed to persist acq_source for user %s", message.from_user.id)
+
+        if inviter_id and inviter_id != message.from_user.id:
+            try:
+                await user_data_manager.register_user(
+                    user_id=message.from_user.id,
+                    username=getattr(message.from_user, "username", None),
+                    acq_source=clean_source,
+                )
+                if hasattr(user_data_manager, "record_referral"):
+                    ref_count = await user_data_manager.record_referral(message.from_user.id, inviter_id)
+                    if isinstance(ref_count, int):
+                        track_event(
+                            dialog_manager.middleware_data,
+                            message.from_user.id,
+                            "domain",
+                            "referral",
+                            "referral_registered",
+                            {"inviter_id": inviter_id, "count": ref_count},
+                        )
+                        if ref_count in (1, 3):
+                            from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+                            from bot.tasks import send_message_task
+                            from core.i18n import i18n
+
+                            inviter_lang = await user_data_manager.get_user_language(inviter_id) or "ru"
+                            if ref_count == 1:
+                                notify_txt = i18n.get("referral_reward_themes", lang=inviter_lang)
+                                markup_json = None
+                            else:
+                                notify_txt = i18n.get("referral_reward_gost", lang=inviter_lang)
+                                kb = InlineKeyboardMarkup(
+                                    inline_keyboard=[
+                                        [
+                                            InlineKeyboardButton(
+                                                text=i18n.get("btn_claim_gost_bonus", lang=inviter_lang),
+                                                url=f"https://t.me/auditorium_404_bot?start=ref_bonus_{inviter_id}",
+                                            )
+                                        ]
+                                    ]
+                                )
+                                markup_json = kb.model_dump_json()
+                            send_message_task.send(inviter_id, notify_txt, markup_json)
+            except Exception:
+                logging.debug("Failed to record referral for user %s", message.from_user.id)
 
         # Deep link приглашения группы: t.me/bot?start=grp_<payload>
         if invited_group:

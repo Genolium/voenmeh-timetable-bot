@@ -427,5 +427,16 @@
     "teacher_now_in_class_no_room": "📍 <b>正在上课</b>（至 {end}）",
     "teacher_next_class_today": "🕒 <b>下一节课：</b>{start} · {room} 教室",
     "teacher_next_class_today_no_room": "🕒 <b>下一节课：</b>{start}",
-    "smart_search_multiple_teachers": "🧑‍🏫 <b>找到多位教师</b> — 点击查看："
+    "smart_search_multiple_teachers": "🧑‍🏫 <b>找到多位教师</b> — 点击查看：",
+    "btn_referral_hub": "🎁 奖励与排行",
+    "btn_exam_checklist": "✅ 考试进度",
+    "btn_invite_friend": "📤 邀请同学",
+    "btn_claim_gost_bonus": "🎁 领取免费 GOST 报告",
+    "btn_share_session_closed": "🎉 分享通关喜讯",
+    "share_referral_invite_text": "这是我们在 Telegram 上的 Voenmeh 课表和考试助手（{group}）👇",
+    "referral_reward_themes": "🎉 <b>第一位好友已通过你的链接加入！</b>\n\n✨ 全部 <b>27 款主题</b>已为你永久解锁（⚙️ 更多 → 🎨 主题）。",
+    "referral_reward_gost": "🏆 <b>已有 3 位同学通过你的链接加入！</b>\n\n🎁 你已解锁 @auditorium_404_bot 的 <b>+1 份免费 GOST 7.32 实验报告</b>，点击下方领取：",
+    "evening_theme_teaser": "🎨 看腻了默认样式？试试 <b>27 款个性化主题</b>：<i>⚙️ 更多 → 🎨 主题</i>。",
+    "drip_day2_search": "💡 <b>小技巧：</b>无需打开搜索菜单，直接在聊天中发送教师姓氏、班级号或教室号即可秒出结果。",
+    "drip_day4_themes": "🎨 <b>打造专属课表！</b>\n84% 的同学在打开 <i>⚙️ 更多 → 🎨 主题</i> 后立刻更换了主题。在 <i>⚙️ 更多 → 🎁 奖励与排行</i> 邀请 1 位同学即可免费解锁全部 27 款主题。"
 }

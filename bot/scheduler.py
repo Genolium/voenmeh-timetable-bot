@@ -63,6 +63,8 @@ GRADUATED_MISS_TTL_SECONDS = 7 * 86400
 
 GOST_LAB_PROMO_PREFIX = "promo:gost_lab_footer:"
 GOST_LAB_PROMO_COOLDOWN_SECONDS = 4 * 86400
+THEME_TEASER_PREFIX = "promo:theme_teaser_cd:"
+THEME_TEASER_COOLDOWN_SECONDS = 12 * 86400
 
 
 class TimetableManagerRef:
@@ -223,6 +225,33 @@ async def _should_show_gost_lab_promo(
         return False
 
 
+async def _should_show_theme_teaser(
+    timetable_manager: Any,
+    user_data_manager: Any,
+    user_id: int,
+    user_type: str,
+) -> bool:
+    """Показывает тизер тем студентам на теме standard не чаще 1 раза в 12 дней."""
+    if user_id <= 0 or user_type != "student":
+        return False
+    redis_client = getattr(timetable_manager, "redis", None)
+    if redis_client is None or not hasattr(user_data_manager, "get_user_theme"):
+        return False
+    try:
+        cur_theme = await user_data_manager.get_user_theme(user_id)
+        if cur_theme != "standard":
+            return False
+        claimed = await redis_client.set(
+            f"{THEME_TEASER_PREFIX}{user_id}",
+            "1",
+            nx=True,
+            ex=THEME_TEASER_COOLDOWN_SECONDS,
+        )
+        return bool(claimed)
+    except Exception:
+        return False
+
+
 async def evening_broadcast(user_data_manager: UserDataManager, timetable_manager: TimetableManager) -> None:
     timetable_manager = _resolve_manager(timetable_manager)
     tomorrow = datetime.now(MOSCOW_TZ) + timedelta(days=1)
@@ -281,12 +310,17 @@ async def evening_broadcast(user_data_manager: UserDataManager, timetable_manage
             show_gost_promo = await _should_show_gost_lab_promo(
                 timetable_manager, user_id, user_type, lessons if has_lessons else []
             )
+            theme_teaser = ""
+            if not show_gost_promo and await _should_show_theme_teaser(
+                timetable_manager, user_data_manager, user_id, user_type
+            ):
+                theme_teaser = f"\n\n{i18n.get('evening_theme_teaser', lang or 'ru')}"
             footer = (
                 "\n\n<tg-spoiler><i>Настроить рассылку чата: /group</i></tg-spoiler>"
                 if user_id < 0
                 else get_footer_with_promo(lang, show_gost_lab_promo=show_gost_promo)
             )
-            text = f"{intro_text}{text_body}{footer}"
+            text = f"{intro_text}{text_body}{theme_teaser}{footer}"
 
             await asyncio.to_thread(send_message_task.send, user_id, text)
             TASKS_SENT_TO_QUEUE.labels(actor_name="send_message_task").inc()
@@ -1073,6 +1107,32 @@ async def update_exam_schedule_job(redis_client: Redis) -> None:
         logger.warning("Ошибка обновления расписания экзаменов: %s", exc)
 
 
+async def onboarding_drip_job(user_data_manager: UserDataManager) -> int:
+    """Мягкий онбординг-дрип («парник») для недавних регистраций: День 2 (поиск) и День 4 (темы/бонусы)."""
+    if not hasattr(user_data_manager, "get_users_for_onboarding_drip"):
+        return 0
+    sent_total = 0
+    stages = (
+        (1, 2, 4, "drip_day2_search"),
+        (2, 4, 8, "drip_day4_themes"),
+    )
+    for target_stage, min_days, max_days, msg_key in stages:
+        try:
+            targets = await user_data_manager.get_users_for_onboarding_drip(target_stage, min_days, max_days)
+        except Exception as exc:
+            logger.warning("Onboarding drip query failed (stage=%s): %s", target_stage, exc)
+            continue
+        for uid, _grp, lang in targets:
+            try:
+                text = i18n.get(msg_key, lang or "ru")
+                await asyncio.to_thread(send_message_task.send, uid, text)
+                await user_data_manager.set_user_drip_stage(uid, target_stage)
+                sent_total += 1
+            except Exception as exc:
+                logger.warning("Onboarding drip send failed for %s: %s", uid, exc)
+    return sent_total
+
+
 def setup_scheduler(
     bot: Bot,
     manager: TimetableManager,
@@ -1143,5 +1203,7 @@ def setup_scheduler(
     scheduler.add_job(cleanup_old_user_events, "cron", hour=4, minute=15, args=[user_data_manager])
     # Обновление расписания экзаменов с сайта ВОЕНМЕХ.
     scheduler.add_job(update_exam_schedule_job, "cron", hour="*/6", minute=15, args=[redis_client])
+    # Мягкий онбординг-дрип («парник») для новых пользователей.
+    scheduler.add_job(onboarding_drip_job, "cron", hour=13, minute=30, args=[user_data_manager])
 
     return scheduler

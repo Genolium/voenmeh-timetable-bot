@@ -710,3 +710,106 @@ async def send_monthly_reports(bot: Bot, user_data_manager: UserDataManager) -> 
 
     except Exception as e:
         logger.error(f"Error in send_monthly_reports: {e}")
+
+
+async def build_growth_virality_report(session_factory: Any, days: int = 7) -> str:
+    """Строит сводный отчёт виральности и роста (K-фактор, рефералы, диплинки, топ групп, пустой поиск)."""
+    from datetime import timedelta
+
+    from sqlalchemy import func, or_, select
+
+    from core.db.models import GroupChat, User, UserEvent
+    from core.time_utils import now_msk_naive
+
+    since = now_msk_naive() - timedelta(days=days)
+    async with session_factory() as session:
+        alive_total = int((await session.scalar(select(func.count(User.user_id)).where(User.is_blocked.is_(False)))) or 0)
+        new_users = int((await session.scalar(select(func.count(User.user_id)).where(User.registration_date >= since))) or 0)
+        referred_total = int((await session.scalar(select(func.count(User.user_id)).where(User.referred_by.isnot(None)))) or 0)
+        referred_window = int(
+            (
+                await session.scalar(
+                    select(func.count(User.user_id)).where(User.referred_by.isnot(None), User.registration_date >= since)
+                )
+            )
+            or 0
+        )
+        active_chats = int(
+            (await session.scalar(select(func.count(GroupChat.chat_id)).where(GroupChat.is_active.is_(True)))) or 0
+        )
+
+        # Топ источников (acq_source) за окно
+        src_stmt = (
+            select(User.acq_source, func.count(User.user_id).label("cnt"))
+            .where(User.acq_source.isnot(None), User.registration_date >= since)
+            .group_by(User.acq_source)
+            .order_by(func.count(User.user_id).desc())
+            .limit(6)
+        )
+        top_sources = [(str(r.acq_source), int(r.cnt)) for r in (await session.execute(src_stmt)).all()]
+
+        # Неполные группы (< 8 человек)
+        grp_stmt = (
+            select(User.group, func.count(User.user_id).label("cnt"))
+            .where(
+                User.is_blocked.is_(False),
+                User.group.isnot(None),
+                User.group != "",
+                or_(User.user_type != "teacher", User.user_type.is_(None)),
+            )
+            .group_by(User.group)
+            .order_by(func.count(User.user_id).desc(), User.group.asc())
+        )
+        grp_rows = [(str(r.group), int(r.cnt)) for r in (await session.execute(grp_stmt)).all()]
+        small_groups_cnt = sum(1 for _g, c in grp_rows if c < 8)
+        top_groups_str = ", ".join(f"{html_lib.escape(g)} ({c})" for g, c in grp_rows[:5]) or "нет"
+
+        # Метрики поиска и шаринга из user_events
+        grp_opens = int(
+            (
+                await session.scalar(
+                    select(func.count(UserEvent.id)).where(
+                        UserEvent.action == "deep_link_group_opened", UserEvent.created_at >= since
+                    )
+                )
+            )
+            or 0
+        )
+        search_total = int(
+            (
+                await session.scalar(
+                    select(func.count(UserEvent.id)).where(
+                        UserEvent.action.in_(("search_executed", "smart_chat_search")),
+                        UserEvent.created_at >= since,
+                    )
+                )
+            )
+            or 0
+        )
+        search_miss = int(
+            (
+                await session.scalar(
+                    select(func.count(UserEvent.id)).where(
+                        UserEvent.action == "search_executed",
+                        UserEvent.meta_json.contains('"found": false'),
+                        UserEvent.created_at >= since,
+                    )
+                )
+            )
+            or 0
+        )
+
+    viral_share = (referred_window / new_users * 100.0) if new_users > 0 else 0.0
+    miss_pct = (search_miss / search_total * 100.0) if search_total > 0 else 0.0
+    src_lines = "\n".join(f"  • <code>{html_lib.escape(s)}</code>: <b>{c}</b>" for s, c in top_sources) or "  • нет данных"
+
+    return (
+        f"🚀 <b>Виральность и рост ({days} дн.)</b>\n\n"
+        f"👥 Живых в базе: <b>{alive_total}</b> · Бесед: <b>{active_chats}</b>\n"
+        f"📈 Новых за {days} дн.: <b>{new_users}</b> (из них рефералы: <b>{referred_window}</b> · {viral_share:.1f}%)\n"
+        f"🤝 Всего рефералов: <b>{referred_total}</b> · Открытий grp-ссылок: <b>{grp_opens}</b>\n"
+        f"🎯 Неполных групп (&lt; 8 чел.): <b>{small_groups_cnt}</b>\n"
+        f"🔍 Поисков: <b>{search_total}</b> (пустых: <b>{search_miss}</b> · {miss_pct:.1f}%)\n\n"
+        f"🏆 <b>Топ-5 групп:</b> {top_groups_str}\n\n"
+        f"🧭 <b>Источники за {days} дн.:</b>\n{src_lines}"
+    )

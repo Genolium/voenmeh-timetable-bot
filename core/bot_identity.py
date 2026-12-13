@@ -12,6 +12,7 @@ from core.text_utils import normalize_group_name
 _BOT_USERNAME: str | None = None
 _FALLBACK_USERNAME = "voenmeh_bot"
 GROUP_DEEPLINK_PREFIX = "grp_"
+REFERRAL_DEEPLINK_PREFIX = "ref_"
 
 
 def set_bot_username(username: str | None) -> None:
@@ -115,4 +116,62 @@ def build_teacher_share_url(
     bot_url = f"https://t.me/{bot_user}"
     share_text = str(i18n.get("share_teacher_text", lang=lang, teacher=teacher_name, summary=summary_line) or "").strip()
     query = urlencode({"url": bot_url, "text": share_text})
+    return f"https://t.me/share/url?{query}"
+
+
+def encode_referral_deeplink_payload(inviter_id: int, group: str | None = None) -> str:
+    """Encode referral payload `ref_<uid>[_<b64group>]` within Telegram's 64-char limit."""
+    if inviter_id <= 0:
+        return ""
+    base = f"{REFERRAL_DEEPLINK_PREFIX}{inviter_id}"
+    if group and is_shareable_group(group):
+        encoded = base64.urlsafe_b64encode(str(group).strip().upper().encode("utf-8")).decode("ascii").rstrip("=")
+        candidate = f"{base}_{encoded}"
+        if len(candidate) <= 64:
+            return candidate
+    return base
+
+
+def decode_referral_deeplink_payload(
+    raw_args: str | None, available_groups: Iterable[str] = ()
+) -> tuple[int, str | None] | None:
+    """Decode `ref_<uid>` or `ref_<uid>_<b64group>` into `(inviter_id, group_or_none)`."""
+    raw = str(raw_args or "").strip()
+    if not raw.startswith(REFERRAL_DEEPLINK_PREFIX):
+        return None
+    rest = raw[len(REFERRAL_DEEPLINK_PREFIX) :].strip()
+    if not rest:
+        return None
+    parts = rest.split("_", 1)
+    if not parts[0].isdigit():
+        return None
+    inviter_id = int(parts[0])
+    if inviter_id <= 0:
+        return None
+    group: str | None = None
+    if len(parts) == 2 and parts[1].strip():
+        group = decode_group_deeplink_payload(f"{GROUP_DEEPLINK_PREFIX}{parts[1].strip()}", available_groups)
+    return inviter_id, group
+
+
+def build_referral_deeplink(inviter_id: int, group: str | None = None, username: str | None = None) -> str:
+    """Build `https://t.me/<bot>?start=ref_<uid>...` personal referral link."""
+    bot_user = (username or get_bot_username()).lstrip("@").strip()
+    payload = encode_referral_deeplink_payload(inviter_id, group=group)
+    if not payload:
+        return f"https://t.me/{bot_user}"
+    return f"https://t.me/{bot_user}?start={payload}"
+
+
+def build_referral_share_url(
+    inviter_id: int,
+    group: str | None = None,
+    *,
+    lang: str = "ru",
+    username: str | None = None,
+) -> str:
+    """Build `https://t.me/share/url?...` invite URL carrying the user's personal referral link."""
+    deep_link = build_referral_deeplink(inviter_id, group=group, username=username)
+    share_text = i18n.get("share_referral_invite_text", lang=lang, group=group or "ВОЕНМЕХ")
+    query = urlencode({"url": deep_link, "text": share_text})
     return f"https://t.me/share/url?{query}"
