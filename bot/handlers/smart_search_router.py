@@ -20,14 +20,17 @@ from core.config import MOSCOW_TZ
 from core.event_tracker import track_event
 from core.i18n import i18n
 from core.manager import TimetableManager
-from core.text_utils import normalize_group_name, transliterate_failed_search
+from core.text_utils import normalize_classroom_query, normalize_group_name, transliterate_failed_search
 from core.user_data import UserDataManager
 
 logger = logging.getLogger(__name__)
 
 smart_search_router = Router(name="smart_search_router")
 
-_ROOM_PATTERN = re.compile(r"^\d{2,4}[а-яёa-z*]?$", re.IGNORECASE)
+_ROOM_PATTERN = re.compile(
+    r"^(?:(?:аудитория|ауд\.?|кабинет|каб\.?|лаб\.?|улк|гк|ск|тмп)\s*[-№#.]?\s*)?\d{2,4}\s*[*а-яёa-z]{0,2}$",
+    re.IGNORECASE,
+)
 
 
 def resolve_smart_query(raw_text: str, manager: TimetableManager) -> tuple[str, list[str]] | None:
@@ -45,7 +48,12 @@ def resolve_smart_query(raw_text: str, manager: TimetableManager) -> tuple[str, 
     if _ROOM_PATTERN.fullmatch(clean):
         rooms = manager.find_classrooms(clean)
         if rooms:
+            norm_clean = normalize_classroom_query(clean)
             exact = next((r for r in rooms if r.upper() == clean.upper()), None)
+            if not exact:
+                norm_exact = [r for r in rooms if normalize_classroom_query(r) == norm_clean]
+                if len(norm_exact) == 1:
+                    exact = norm_exact[0]
             if exact:
                 return "classroom", [exact]
             if len(rooms) == 1:

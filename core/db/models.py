@@ -21,7 +21,7 @@ class User(Base):
     language: Mapped[str] = mapped_column(String(5), nullable=False, default="ru", server_default="ru")  # ru/en/zh
 
     registration_date: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())
-    last_active_date: Mapped[datetime] = mapped_column(TIMESTAMP, onupdate=func.now(), server_default=func.now())
+    last_active_date: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())
 
     evening_notify: Mapped[bool] = mapped_column(Boolean, server_default="t", default=True)
     morning_summary: Mapped[bool] = mapped_column(Boolean, server_default="t", default=True)

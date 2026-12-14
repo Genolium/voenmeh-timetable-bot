@@ -109,3 +109,39 @@ def transliterate_failed_search(text: str) -> str:
         return ""
     lowered = _NAME_MULTI_RE.sub(lambda m: NAME_TRANSLIT_TABLE[m.group(0)], text.lower())
     return lowered.translate(_NAME_SINGLE_MAP).title()  # Возвращаем с заглавной буквы
+
+
+_CLASSROOM_PREFIX_RE = re.compile(
+    r"^(?:аудитория|ауд\.?|кабинет|каб\.?|комната|комн\.?|лаборатория|лаб\.?|корпус|корп\.?|улк|гк)\s*[-№#.:]*\s*",
+    re.IGNORECASE,
+)
+_CLASSROOM_STRIP_RE = re.compile(r"[\s*\-_.,/№#()]+")
+_CLASSROOM_LATIN_MAP = str.maketrans(
+    {
+        "a": "а",
+        "b": "б",
+        "c": "с",
+        "e": "е",
+        "h": "н",
+        "k": "к",
+        "m": "м",
+        "o": "о",
+        "p": "р",
+        "t": "т",
+        "x": "х",
+    }
+)
+
+
+def normalize_classroom_query(query: str) -> str:
+    """Нормализует ввод аудитории: убирает приставки (ауд./УЛК/лаб.), *, пробелы, дефисы и латинские двойники."""
+    if not query:
+        return ""
+    text = query.strip().lower()
+    while True:
+        stripped = _CLASSROOM_PREFIX_RE.sub("", text, count=1).strip()
+        if not stripped or stripped == text:
+            break
+        text = stripped
+    text = text.translate(_CLASSROOM_LATIN_MAP)
+    return _CLASSROOM_STRIP_RE.sub("", text)
