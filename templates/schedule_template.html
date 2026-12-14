@@ -1107,6 +1107,34 @@
       --cosmos_404-card-text-light: #a5b4fc;
       --cosmos_404-badge-time: #ffffff;
 
+      /* 🚫 АНТИ-МАКС (Эстетика Apple / Swiss editorial — тёмная для обеих недель) */
+      --no_max-odd-bg: #0b0c12;
+      --no_max-odd-accent: #dc2626;
+      --no_max-odd-badge-bg: #dc2626;
+      --no_max-odd-badge-time: #ffffff;
+      --no_max-odd-badge-caption: #94a3b8;
+      --no_max-odd-card-bg: rgba(16, 18, 26, 0.74);
+      --no_max-odd-card-accent: #fb7185;
+      --no_max-odd-card-day-title: #f8fafc;
+      --no_max-odd-card-border: 1.5px solid rgba(255, 255, 255, 0.11);
+      --no_max-odd-card-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+      --no_max-even-bg: #0b0c12;
+      --no_max-even-accent: #dc2626;
+      --no_max-even-badge-bg: #dc2626;
+      --no_max-even-badge-time: #ffffff;
+      --no_max-even-badge-caption: #94a3b8;
+      --no_max-even-card-bg: rgba(16, 18, 26, 0.74);
+      --no_max-even-card-accent: #fb7185;
+      --no_max-even-card-day-title: #f8fafc;
+      --no_max-even-card-border: 1.5px solid rgba(255, 255, 255, 0.11);
+      --no_max-even-card-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+      --no_max-card-backdrop: blur(26px);
+      --no_max-text-main: #f8fafc;
+      --no_max-text-light: #94a3b8;
+      --no_max-card-text: #f1f5f9;
+      --no_max-card-text-light: #94a3b8;
+      --no_max-badge-time: #ffffff;
+
       /* Выбор темы на основе пользовательской настройки */
         {% set theme_prefix=user_theme if user_theme else 'standard' %}
 
@@ -2025,6 +2053,37 @@
       box-shadow: 0 10px 28px rgba(244, 63, 94, 0.36);
     }
 
+    /* 🚫 АНТИ-МАКС (Editorial Glass) */
+    body.theme-no_max .day-card {
+      --row-divider: rgba(255, 255, 255, 0.10);
+      border-radius: 3.2rem;
+    }
+    body.theme-no_max .badge-time {
+      border-radius: 1.6rem;
+    }
+    body.theme-no_max .bot-credit {
+      opacity: 0.92;
+    }
+    body.theme-no_max .nomax-editorial-tag {
+      font-size: 3.1rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 0.7rem;
+      color: var(--text-main);
+    }
+    body.theme-no_max .nomax-strike {
+      text-decoration: line-through;
+      text-decoration-color: #ef4444;
+      text-decoration-thickness: 0.36rem;
+      color: rgba(248, 250, 252, 0.45);
+      margin-right: 1.0rem;
+    }
+    body.theme-no_max .nomax-sep {
+      margin-right: 1.0rem;
+      opacity: 0.45;
+    }
+
     /* --- 6. Адаптивность (Responsive Design) --- */
     /* Правила ниже применяются только на экранах определённой ширины. */
 
@@ -2302,6 +2361,9 @@
       </div>
       {% endif %}
       <div class="bot-credit">
+        {% if user_theme == 'no_max' %}
+        <p class="nomax-editorial-tag"><span class="nomax-strike">MAX</span><span class="nomax-sep">·</span><span>Только Telegram</span></p>
+        {% endif %}
         <p>{{ i18n_credits }} <span class="group-name">@bstu_timetable_bot</span></p>
       </div>
     </header>

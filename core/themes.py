@@ -270,6 +270,15 @@ THEMES: tuple[ThemeMeta, ...] = (
         category="cozy",
         is_new=True,
     ),
+    ThemeMeta(
+        id="no_max",
+        name_key="theme_no_max_name",
+        desc_key="theme_no_max_desc",
+        is_procedural=False,
+        bg_image_key="no_max",
+        category="tech",
+        is_new=True,
+    ),
     # --- Секретная коллекция Исследователей (3 процедурные темы) ---
     ThemeMeta(
         id="voenmeh_gold",
@@ -320,6 +329,7 @@ THEME_OF_WEEK_ROTATION: tuple[str, ...] = (
 # далее существующие темы по убыванию реального использования.
 THEME_POPULARITY_ORDER: tuple[str, ...] = (
     # Новинки (приоритет витрины)
+    "no_max",
     "winter",
     "dune",
     "sakura",

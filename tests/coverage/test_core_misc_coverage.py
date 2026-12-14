@@ -82,7 +82,7 @@ def test_theme_categories_and_sorting():
     assert normalize_theme_category(123) == DEFAULT_THEME_CATEGORY  # type: ignore[arg-type]
 
     new_themes = get_themes_by_category("new")
-    assert len(new_themes) == 10
+    assert len(new_themes) == 11
     assert all(t.is_new for t in new_themes)
 
     art_themes = get_themes_by_category("art")
@@ -96,8 +96,8 @@ def test_theme_categories_and_sorting():
 
     all_sorted = get_themes_sorted()
     assert len(all_sorted) == len(get_all_theme_ids())
-    assert all(t.is_new for t in all_sorted[:10])
-    assert all_sorted[10].id == "standard"
+    assert all(t.is_new for t in all_sorted[:11])
+    assert all_sorted[11].id == "standard"
 
 
 def test_get_theme_showcase_path(monkeypatch, tmp_path):
