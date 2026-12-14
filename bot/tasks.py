@@ -952,7 +952,7 @@ async def _send_wrapped_card(
     from core.themes import get_theme_meta
     from core.wrapped import compute_wrapped_hash, compute_wrapped_stats, format_wrapped_caption
 
-    r = get_redis_client(decode_responses=True)
+    r = get_redis_client(decode_responses=False)
     try:
         tm = await TimetableManager.create(r)
         group_up = str(group or "").strip().upper()
@@ -1005,7 +1005,8 @@ async def _send_wrapped_card(
             cached_file_id = None
 
         if cached_file_id:
-            status, _ = await _deliver_exam_photo(bot, user_id, str(cached_file_id), photo_kwargs, "", markup)
+            cached_fid = cached_file_id.decode("utf-8") if isinstance(cached_file_id, bytes) else str(cached_file_id)
+            status, _ = await _deliver_exam_photo(bot, user_id, cached_fid, photo_kwargs, "", markup)
             if status in {"ok", "blocked", "timeout"}:
                 return
             try:

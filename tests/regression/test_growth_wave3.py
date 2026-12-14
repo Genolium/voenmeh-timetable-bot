@@ -275,17 +275,19 @@ class TestWave3TasksDialogsAndAdmin:
         # Cache hit ok
         tm_mock = SimpleNamespace(_schedules={"О735Б": {"odd": {"Пн": []}}})
         redis_hit = AsyncMock()
-        redis_hit.get = AsyncMock(return_value="cached_fid")
+        redis_hit.get = AsyncMock(return_value=b"cached_fid")
         redis_hit.aclose = AsyncMock()
         with (
-            patch.object(tasks_mod, "get_redis_client", return_value=redis_hit),
+            patch.object(tasks_mod, "get_redis_client", return_value=redis_hit) as mock_get_redis,
             patch("core.manager.TimetableManager.create", new=AsyncMock(return_value=tm_mock)),
             patch("core.exam_schedule.load_exam_schedule", new=AsyncMock(return_value=None)),
             patch.object(tasks_mod, "get_worker_bot", new=AsyncMock(return_value=AsyncMock())),
             patch.object(tasks_mod, "_deliver_exam_photo", new=AsyncMock(return_value=("ok", None))) as mock_deliv,
         ):
             await tasks_mod._send_wrapped_card(1, "О735Б")
+            mock_get_redis.assert_called_once_with(decode_responses=False)
             mock_deliv.assert_awaited_once()
+            assert mock_deliv.await_args.args[2] == "cached_fid"
 
         # Stale cache + ensure raises -> text fallback
         redis_miss = AsyncMock()
