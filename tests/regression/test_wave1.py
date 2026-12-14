@@ -56,11 +56,26 @@ def test_day_keyboard_widget_ids():
     assert "help_btn" not in view_part
     assert "feedback_btn" not in view_part
     assert "report_error_btn" not in view_part
-    assert 'id="news_url"' in more_part
-    assert "Url(" in more_part
-    assert 'id="help_btn"' in more_part
-    assert "id=WidgetIds.CHANGE_GROUP" in more_part
+    assert 'id="more_themes_btn"' in more_part
     assert "id=WidgetIds.SETTINGS" in more_part
+    assert 'id="more_exam_checklist"' in more_part
+    assert 'id="open_wrapped"' in more_part
+    assert 'id="more_referral_hub"' in more_part
+    assert 'id="customize_schedule"' in more_part
+    assert 'id="week_as_text"' in more_part
+    assert 'id="export_ics"' in more_part
+    assert "id=WidgetIds.CHANGE_GROUP" in more_part
+    assert 'id="feedback_btn"' in more_part
+    assert 'id="news_url"' not in more_part
+    assert 'id="help_btn"' not in more_part
+    assert 'id="share_group_btn"' not in more_part
+    assert 'id="add_to_group_chat_url"' not in more_part
+
+    ref_part = source.partition("state=Schedule.referral_hub")[0].rsplit("Window(", 1)[-1]
+    exam_part = source.partition("state=Schedule.exam_checklist")[0].rsplit("Window(", 1)[-1]
+    assert 'id="share_group_btn"' in ref_part
+    assert 'id="add_to_group_chat_url"' in ref_part
+    assert 'id="show_exams_btn"' in exam_part
 
 
 def test_day_row_labels_fit_phone_keyboard():
@@ -68,6 +83,26 @@ def test_day_row_labels_fit_phone_keyboard():
         for key in ("btn_week", "btn_search", "btn_more", "nav_today", "btn_my_group"):
             label = i18n.get(key, lang=lang)
             assert len(label) <= 14, f"{key}/{lang} too long for a 3-button row: {label!r}"
+
+
+def test_more_menu_labels_fit_phone_keyboard():
+    more_keys = (
+        "btn_themes_short",
+        "btn_settings",
+        "btn_exams",
+        "btn_wrapped",
+        "btn_referral_hub",
+        "btn_customize",
+        "btn_text_week",
+        "btn_export_ics",
+        "btn_change_group",
+        "btn_feedback",
+    )
+    for lang in ("ru", "en", "zh"):
+        for key in more_keys:
+            label = i18n.get(key, lang=lang)
+            assert len(label) <= 14, f"{key}/{lang} too long for a 2-column row: {label!r}"
+        assert i18n.get("btn_exams_card", lang=lang) != "btn_exams_card"
 
 
 def test_resolve_lesson_end_prefers_api_and_falls_back():
