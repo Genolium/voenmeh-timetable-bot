@@ -1,3 +1,4 @@
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -170,6 +171,24 @@ class TestUserDataManagerWithSQLAlchemy:
             user_after = await session.get(User, 123)
             assert user_after.last_active_date > first_active_date
             assert user_after.username == "testuser_new_name"
+
+    @pytest.mark.asyncio
+    async def test_service_updates_do_not_overwrite_last_active_date(self, manager_with_db: UserDataManager):
+        await manager_with_db.register_user(777, "old_user")
+        old_dt = datetime(2025, 1, 1, 12, 0, 0)
+        async with manager_with_db.async_session_maker() as session:
+            user = await session.get(User, 777)
+            user.last_active_date = old_dt
+            await session.commit()
+
+        await manager_with_db.set_user_drip_stage(777, 1)
+        await manager_with_db.set_user_blocked(777, True)
+
+        async with manager_with_db.async_session_maker() as session:
+            refreshed = await session.get(User, 777)
+            assert refreshed.last_active_date == old_dt
+            assert refreshed.is_blocked is True
+            assert refreshed.drip_stage == 1
 
     @pytest.mark.asyncio
     async def test_set_and_get_user_group(self, manager_with_db: UserDataManager):
