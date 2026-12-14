@@ -110,7 +110,7 @@ class TestWinterCalendar2026:
         udm.get_user_type = AsyncMock(return_value="student")
         udm.get_user_rules = AsyncMock(return_value=[])
         udm.get_group_social_stats = AsyncMock(return_value=(5, 10))
-        ctx = SimpleNamespace(dialog_data={"group": "О755Б", "current_date": "2027-01-25"})
+        ctx = SimpleNamespace(dialog_data={"group": "О755Б", "current_date_iso": "2027-01-25"})
         dm = MagicMock(
             current_context=MagicMock(return_value=ctx),
             middleware_data={"manager": tm, "user_data_manager": udm},
