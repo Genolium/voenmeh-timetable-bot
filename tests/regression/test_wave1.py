@@ -71,8 +71,8 @@ def test_day_keyboard_widget_ids():
     assert 'id="share_group_btn"' not in more_part
     assert 'id="add_to_group_chat_url"' not in more_part
 
-    ref_part = source.partition("state=Schedule.referral_hub")[0].rsplit("Window(", 1)[-1]
-    exam_part = source.partition("state=Schedule.exam_checklist")[0].rsplit("Window(", 1)[-1]
+    ref_part = source.partition("getter=get_referral_hub_data")[0].rsplit("Window(", 1)[-1]
+    exam_part = source.partition("getter=get_exam_checklist_data")[0].rsplit("Window(", 1)[-1]
     assert 'id="share_group_btn"' in ref_part
     assert 'id="add_to_group_chat_url"' in ref_part
     assert 'id="show_exams_btn"' in exam_part
