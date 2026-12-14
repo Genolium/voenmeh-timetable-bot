@@ -1480,8 +1480,12 @@ async def get_referral_hub_data(dialog_manager: DialogManager, **kwargs: Any) ->
         "referral_share_url": build_referral_share_url(user_id, group=group or None, lang=lang or "ru"),
         "gost_bonus_unlocked": bool(stats.get("gost_bonus_unlocked")),
         "gost_bonus_url": f"https://t.me/auditorium_404_bot?start=ref_bonus_{user_id}",
+        "show_share_group": bool(is_shareable_group(group)),
+        "startgroup_url": build_startgroup_url(group),
         "btn_invite_friend": i18n.get("btn_invite_friend", lang=lang or "ru"),
         "btn_claim_gost_bonus": i18n.get("btn_claim_gost_bonus", lang=lang or "ru"),
+        "btn_share_group": i18n.get("btn_share_group", lang=lang or "ru"),
+        "btn_add_to_group_chat": i18n.get("btn_add_to_group_chat", lang=lang or "ru"),
         "btn_back": i18n.get("btn_back", lang=lang or "ru"),
     }
 
@@ -1525,7 +1529,7 @@ async def get_exam_checklist_data(dialog_manager: DialogManager, **kwargs: Any) 
         )
     else:
         header = (
-            f"✅ <b>Трекер сессии ({html.escape(group)})</b>\n\n"
+            f"🎓 <b>Экзамены и трекер сессии ({html.escape(group)})</b>\n\n"
             f"Сдано: <b>{done_cnt} / {total}</b>\n"
             f"<i>Нажимайте на экзамен после сдачи:</i>"
         )
@@ -1536,6 +1540,7 @@ async def get_exam_checklist_data(dialog_manager: DialogManager, **kwargs: Any) 
         "has_exams_checklist": bool(items),
         "all_exams_passed": all_done,
         "share_session_closed_url": build_exam_share_url(group, lang=lang or "ru"),
+        "btn_exams_card": i18n.get("btn_exams_card", lang=lang or "ru"),
         "btn_share_session_closed": i18n.get("btn_share_session_closed", lang=lang or "ru"),
         "btn_back": i18n.get("btn_back", lang=lang or "ru"),
     }
@@ -1665,42 +1670,29 @@ schedul_dialog_windows = [
             Button(Format("{btn_settings}"), id=WidgetIds.SETTINGS, on_click=on_settings_click),
         ),
         Row(
-            SwitchTo(Format("{btn_referral_hub}"), id="more_referral_hub", state=Schedule.referral_hub),
             SwitchTo(
-                Format("{btn_exam_checklist}"),
+                Format("{btn_exams}"),
                 id="more_exam_checklist",
                 state=Schedule.exam_checklist,
                 when=_when_show_exams_btn,
             ),
-        ),
-        Row(
             Button(
-                Format("{btn_exams}"),
-                id="show_exams_btn",
-                on_click=on_exams_click,
-                when=_when_show_exams_btn,
+                Format("{btn_wrapped}"),
+                id="open_wrapped",
+                on_click=on_wrapped_click,
+                when=_when_show_share_group,
             ),
-            Button(Format("{btn_text_week}"), id="week_as_text", on_click=on_text_week_click),
         ),
         Row(
-            Button(Format("{btn_export_ics}"), id="export_ics", on_click=on_export_ics_click),
+            SwitchTo(Format("{btn_referral_hub}"), id="more_referral_hub", state=Schedule.referral_hub),
             Button(Format("{btn_customize}"), id="customize_schedule", on_click=on_customize_click),
         ),
         Row(
-            Button(Format("{btn_wrapped}"), id="open_wrapped", on_click=on_wrapped_click),
-            when=_when_show_share_group,
-        ),
-        Row(
-            Button(Format("{btn_share_group}"), id="share_group_btn", on_click=on_share_group_click),
-            Url(Format("{btn_add_to_group_chat}"), Format("{startgroup_url}"), id="add_to_group_chat_url"),
-            when=_when_show_share_group,
+            Button(Format("{btn_text_week}"), id="week_as_text", on_click=on_text_week_click),
+            Button(Format("{btn_export_ics}"), id="export_ics", on_click=on_export_ics_click),
         ),
         Row(
             Button(Format("{btn_change_group}"), id=WidgetIds.CHANGE_GROUP, on_click=on_change_group_click),
-            Url(Format("{btn_news}"), Format("{news_url}"), id="news_url"),
-        ),
-        Row(
-            Button(Format("{btn_help}"), id="help_btn", on_click=on_help_click),
             Button(Format("{btn_feedback}"), id="feedback_btn", on_click=on_feedback_click),
         ),
         SwitchTo(Format("{btn_back}"), id="more_back", state=Schedule.view),
@@ -1830,6 +1822,18 @@ schedul_dialog_windows = [
                 when="gost_bonus_unlocked",
             ),
         ),
+        Button(
+            Format("{btn_share_group}"),
+            id="share_group_btn",
+            on_click=on_share_group_click,
+            when="show_share_group",
+        ),
+        Url(
+            Format("{btn_add_to_group_chat}"),
+            Format("{startgroup_url}"),
+            id="add_to_group_chat_url",
+            when="show_share_group",
+        ),
         SwitchTo(Format("{btn_back}"), id="ref_hub_back", state=Schedule.more),
         LinkPreview(is_disabled=True),
         state=Schedule.referral_hub,
@@ -1838,6 +1842,12 @@ schedul_dialog_windows = [
     ),
     Window(
         Format("{exam_checklist_text}"),
+        Button(
+            Format("{btn_exams_card}"),
+            id="show_exams_btn",
+            on_click=on_exams_click,
+            when="has_exams_checklist",
+        ),
         Column(
             Select(
                 Jinja("{% if item.is_done %}✅ {{ item.label }}{% else %}⬜ {{ item.label }}{% endif %}"),
