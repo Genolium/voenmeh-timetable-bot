@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from core.manager import TimetableManager
+from core.text_utils import normalize_classroom_query
 
 
 class DummyRedis:
@@ -95,8 +96,45 @@ class TestTimetableManager:
         assert manager.find_teachers("Ив") == []
 
     def test_find_classrooms(self, manager):
+        assert manager.find_classrooms("") == []
+        assert manager.find_classrooms("***") == []
         assert manager.find_classrooms("418") == ["418"]
         assert manager.find_classrooms("999") == []
+
+    def test_find_classrooms_normalized(self):
+        assert normalize_classroom_query("") == ""
+        assert normalize_classroom_query("***") == ""
+        assert normalize_classroom_query("ауд.") == "ауд"
+        assert normalize_classroom_query("ауд. 322") == "322"
+        assert normalize_classroom_query("УЛК ауд. 322*") == "322"
+        assert normalize_classroom_query("326* a") == "326а"
+        assert normalize_classroom_query("СК-14") == "ск14"
+        assert normalize_classroom_query("Лаб. 250") == "250"
+
+        tm = TimetableManager(
+            {
+                "__classrooms_index__": {
+                    "322*": [],
+                    "326*а": [],
+                    "202*а(К.кл)": [],
+                    "114; 440": [],
+                    "216*_218*": [],
+                    "Лаб. 250": [],
+                    "СК-14": [],
+                    "101": [],
+                }
+            },
+            redis_client=DummyRedis(),
+        )
+        assert tm.find_classrooms("ауд. 322") == ["322*"]
+        assert tm.find_classrooms("УЛК 326 a") == ["326*а"]
+        assert tm.find_classrooms("202а") == ["202*а(К.кл)"]
+        assert tm.find_classrooms("440") == ["114; 440"]
+        assert tm.find_classrooms("218") == ["216*_218*"]
+        assert tm.find_classrooms("250") == ["Лаб. 250"]
+        assert tm.find_classrooms("ск 14") == ["СК-14"]
+        assert tm.find_classrooms("10") == ["101"]
+        assert tm.find_classrooms("лаб") == ["Лаб. 250"]
 
     @pytest.mark.asyncio
     async def test_get_teacher_schedule_success(self, manager):

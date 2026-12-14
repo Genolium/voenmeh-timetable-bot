@@ -1,6 +1,7 @@
 import gzip
 import json
 import logging
+import re
 import time
 from datetime import date, datetime
 from typing import Any, cast
@@ -11,8 +12,10 @@ from redis.asyncio.client import Redis
 from core.config import CACHE_LIFETIME, DAY_MAP, MOSCOW_TZ, REDIS_SCHEDULE_CACHE_KEY
 from core.exam_schedule import get_teacher_exams_for_date, is_date_in_session_period, load_exam_schedule
 from core.semester_calendar import SemesterInfo, get_semester_info, get_winter_day_status, resolve_semester_dates
+from core.text_utils import normalize_classroom_query
 
 logger = logging.getLogger(__name__)
+_CLASSROOM_SPLIT_RE = re.compile(r"[;_]+")
 
 SCHEDULE_CACHE_KEYS = (
     REDIS_SCHEDULE_CACHE_KEY,
@@ -518,11 +521,24 @@ class TimetableManager:
         }
 
     def find_classrooms(self, query: str) -> list[str]:
-        """Находит аудитории, номер которых начинается с поискового запроса (регистронезависимо)."""
+        """Находит аудитории с нормализацией ввода (игнорирует *, пробелы, дефисы и приставки ауд./УЛК)."""
         if not query:
             return []
-        q = query.strip().lower()
-        return sorted([number for number in self._classrooms_index if number.lower().startswith(q)])
+        raw_q = query.strip().lower()
+        norm_q = normalize_classroom_query(query)
+        if not norm_q:
+            return []
+
+        exact_matches: list[str] = []
+        prefix_matches: list[str] = []
+        for number in self._classrooms_index:
+            parts = [number, *_CLASSROOM_SPLIT_RE.split(number)]
+            norm_parts = [normalize_classroom_query(part) for part in parts]
+            if norm_q in norm_parts:
+                exact_matches.append(number)
+            elif number.lower().startswith(raw_q) or any(p.startswith(norm_q) for p in norm_parts):
+                prefix_matches.append(number)
+        return sorted(exact_matches) + sorted(prefix_matches)
 
     def find_classrooms_fuzzy(self, query: str, limit: int = 5, score_cutoff: int = 75) -> list[str]:
         """Нечёткий поиск аудитории (по номеру/строке), полезно для опечаток."""

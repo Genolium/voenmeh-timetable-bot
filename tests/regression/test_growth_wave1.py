@@ -233,7 +233,15 @@ class TestSmartSearchRouter:
                     "Сидоров С.С.": [],
                     "Сидорова М.П.": [],
                 },
-                "__classrooms_index__": {"322*": [], "418": [], "418а": [], "101": [], "102": []},
+                "__classrooms_index__": {
+                    "322*": [],
+                    "322*а": [],
+                    "202*а(К.кл)": [],
+                    "418": [],
+                    "418а": [],
+                    "101": [],
+                    "102": [],
+                },
             },
             redis_client=MagicMock(),
         )
@@ -241,6 +249,9 @@ class TestSmartSearchRouter:
         assert resolve_smart_query("x", tm) is None
         assert resolve_smart_query("о735б", tm) == ("group", ["О735Б"])
         assert resolve_smart_query("322", tm) == ("classroom", ["322*"])
+        assert resolve_smart_query("ауд. 322", tm) == ("classroom", ["322*"])
+        assert resolve_smart_query("УЛК 322*", tm) == ("classroom", ["322*"])
+        assert resolve_smart_query("202а", tm) == ("classroom", ["202*а(К.кл)"])
         assert resolve_smart_query("418", tm) == ("classroom", ["418"])
         assert resolve_smart_query("10", tm) is None
         assert resolve_smart_query("999", tm) is None
