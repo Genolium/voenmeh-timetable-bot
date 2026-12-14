@@ -452,5 +452,7 @@
     "btn_wrapped": "✨ 学期总结",
     "btn_share_wrapped": "📤 分享学期总结",
     "btn_inline_share": "💬 发送到聊天",
-    "wrapped_generating_notice": "✨ 正在生成您的 Voenmeh Wrapped 2026 卡片，请稍候几秒！"
+    "wrapped_generating_notice": "✨ 正在生成您的 Voenmeh Wrapped 2026 卡片，请稍候几秒！",
+    "theme_no_max_name": "🚫 拒绝强制 (Anti-MAX)",
+    "theme_no_max_desc": "自由选择通讯工具 · 无需强制注册"
 }

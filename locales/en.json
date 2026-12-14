@@ -474,5 +474,7 @@
     "btn_wrapped": "✨ Semester Wrapped",
     "btn_share_wrapped": "📤 Share Wrapped",
     "btn_inline_share": "💬 Send to chat",
-    "wrapped_generating_notice": "✨ Generating your Voenmeh Wrapped 2026 card — arriving in a few seconds!"
+    "wrapped_generating_notice": "✨ Generating your Voenmeh Wrapped 2026 card — arriving in a few seconds!",
+    "theme_no_max_name": "🚫 Anti-MAX",
+    "theme_no_max_desc": "Freedom of choice · no forced messenger"
 }
