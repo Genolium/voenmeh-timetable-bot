@@ -476,5 +476,6 @@
     "btn_inline_share": "💬 Send to chat",
     "wrapped_generating_notice": "✨ Generating your Voenmeh Wrapped 2026 card — arriving in a few seconds!",
     "theme_no_max_name": "🚫 Anti-MAX",
-    "theme_no_max_desc": "Freedom of choice · no forced messenger"
+    "theme_no_max_desc": "Freedom of choice · no forced messenger",
+    "vacation_no_lessons_today": "❄️ <b>Winter break!</b>\nNo classes until {break_end}. Spring semester starts on {spring_start}."
 }
