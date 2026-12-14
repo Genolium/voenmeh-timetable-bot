@@ -523,7 +523,7 @@ class TestExamFetchCacheAndFormatting:
 
         assert build_exam_share_url("О735Б", username="bstu_timetable_bot").startswith("https://t.me/share/url?")
         fall, spring = resolve_semester_dates(date(2027, 1, 15))
-        assert fall == date(2026, 9, 1) and spring == date(2027, 2, 9)
+        assert fall == date(2026, 9, 1) and spring == date(2027, 2, 8)
         assert classify_widget_feature("show_exams_btn") == "exams"
 
 

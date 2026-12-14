@@ -10,7 +10,7 @@ from redis.asyncio.client import Redis
 
 from core.config import CACHE_LIFETIME, DAY_MAP, MOSCOW_TZ, REDIS_SCHEDULE_CACHE_KEY
 from core.exam_schedule import get_teacher_exams_for_date, is_date_in_session_period, load_exam_schedule
-from core.semester_calendar import SemesterInfo, get_semester_info, resolve_semester_dates
+from core.semester_calendar import SemesterInfo, get_semester_info, get_winter_day_status, resolve_semester_dates
 
 logger = logging.getLogger(__name__)
 
@@ -313,12 +313,16 @@ class TimetableManager:
         week_name = "Нечетная" if week_key == "odd" else "Четная"
         day_name = DAY_MAP[target_date.weekday()]
 
+        spring_start = await self._get_spring_start_for(target_date)
         exam_data = await self.get_exam_schedule()
         is_session = False
         exam_lessons: list[dict[str, Any]] = []
         if exam_data:
-            spring_start = await self._get_spring_start_for(target_date)
             is_session, exam_lessons = is_date_in_session_period(target_date, exam_data, group_number.upper(), spring_start)
+        winter_status, winter_period = get_winter_day_status(target_date, group_number.upper(), spring_start=spring_start)
+        is_vacation = winter_status == "vacation" and not exam_lessons
+        if winter_status is not None:
+            is_session = True
 
         if is_session:
             lessons = exam_lessons
@@ -342,6 +346,9 @@ class TimetableManager:
             "week_key": week_key,
             "week_number": info.week_number,
             "is_session_period": is_session,
+            "is_vacation_period": is_vacation,
+            "vacation_end_iso": winter_period.break_end.isoformat() if (is_vacation and winter_period) else None,
+            "spring_start_iso": winter_period.spring_start.isoformat() if (is_vacation and winter_period) else None,
             "lessons": sorted(
                 lessons,
                 key=lambda x: x.get("start_time_raw", ""),
@@ -471,11 +478,15 @@ class TimetableManager:
         day_name = DAY_MAP[target_date.weekday()]
 
         lessons_for_day = []
+        spring_start = await self._get_spring_start_for(target_date)
         exam_data = await self.get_exam_schedule()
         is_session = False
         if exam_data:
-            spring_start = await self._get_spring_start_for(target_date)
             is_session, _ = is_date_in_session_period(target_date, exam_data, None, spring_start)
+        winter_status, _ = get_winter_day_status(target_date, None, spring_start=spring_start)
+        is_vacation = winter_status == "vacation"
+        if winter_status is not None:
+            is_session = True
 
         if day_name and info.is_active and not is_session:
             all_teacher_lessons = self._teachers_index.get(exact_match, [])
@@ -499,6 +510,7 @@ class TimetableManager:
             "week_key": week_key_num,
             "week_number": info.week_number,
             "is_session_period": is_session,
+            "is_vacation_period": is_vacation and not lessons_for_day,
             "lessons": sorted(
                 lessons_for_day,
                 key=lambda x: x.get("start_time_raw", ""),

@@ -42,7 +42,7 @@ from core.config import (
     news_channel_url,
 )
 from core.event_tracker import track_event
-from core.exam_schedule import build_exam_share_url, format_group_exam_schedule
+from core.exam_schedule import build_exam_share_url, format_group_exam_schedule, format_human_date
 from core.i18n import i18n
 from core.ics_exporter import build_ics_filename, collect_target_weeks, generate_schedule_ics
 from core.image_cache_manager import ImageCacheManager
@@ -310,6 +310,7 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
     has_lessons = bool(day_info.get("lessons"))
     is_error = bool(day_info and day_info.get("error"))
     is_session_period = bool(isinstance(day_info, dict) and day_info.get("is_session_period"))
+    is_vacation_period = bool(isinstance(day_info, dict) and day_info.get("is_vacation_period"))
     # Выбираем форматтер: для преподавателя показываем группы вместо ФИО
     schedule_text = ""
     empty_caption = ""
@@ -333,7 +334,14 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
         week_info = f"\n{_('fmt_week', number=week_number)}" if week_number else ""
         safe_group_html = html.escape(str(group), quote=False)
         subject_line = f"🎓 <b>{safe_group_html}</b>" if is_group_target else f"🧑‍🏫 <b>{safe_group_html}</b>"
-        session_note = f"\n\n{_('session_no_exams_today')}" if is_session_period else ""
+        if is_vacation_period:
+            break_end = format_human_date(day_info.get("vacation_end_iso"), lang=lang) or "7 февраля"
+            spring_start = format_human_date(day_info.get("spring_start_iso"), lang=lang) or "8 февраля"
+            session_note = f"\n\n{_('vacation_no_lessons_today', break_end=break_end, spring_start=spring_start)}"
+        elif is_session_period:
+            session_note = f"\n\n{_('session_no_exams_today')}"
+        else:
+            session_note = ""
         empty_caption = f"🗓 <b>{date_str} · {day_name}</b>{week_suffix}{week_info}\n{subject_line}{session_note}"
 
     today = datetime.now(MOSCOW_TZ).date()
@@ -377,7 +385,9 @@ async def get_schedule_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
         "btn_customize": _("btn_customize"),
         "btn_exams": _("btn_exams"),
         "show_exams_btn": bool(is_group_target and is_shareable_group(str(group))),
-        "show_session_exams": bool(is_session_period and is_group_target and is_shareable_group(str(group))),
+        "show_session_exams": bool(
+            is_session_period and not is_vacation_period and is_group_target and is_shareable_group(str(group))
+        ),
         "btn_share_group": _("btn_share_group"),
         "btn_add_to_group_chat": _("btn_add_to_group_chat"),
         "btn_themes_short": _("btn_themes_short"),

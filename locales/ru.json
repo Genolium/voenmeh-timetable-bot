@@ -476,5 +476,6 @@
     "btn_inline_share": "💬 В любой чат",
     "wrapped_generating_notice": "✨ Генерирую Voenmeh Wrapped 2026 — пришлю карточку через пару секунд!",
     "theme_no_max_name": "🚫 Анти-МАКС",
-    "theme_no_max_desc": "Свободный выбор мессенджера · без смены пароля от Moodle"
+    "theme_no_max_desc": "Свободный выбор мессенджера · без смены пароля от Moodle",
+    "vacation_no_lessons_today": "❄️ <b>Зимние каникулы!</b>\nЗанятий нет — отдыхайте до {break_end}. Весенний семестр начнётся {spring_start}."
 }

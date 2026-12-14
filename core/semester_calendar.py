@@ -6,12 +6,69 @@ through this module so that text output and generated images never disagree.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 DEFAULT_FALL_START = (9, 1)
-DEFAULT_SPRING_START = (2, 9)
+DEFAULT_SPRING_START = (2, 8)
 SEMESTER_LENGTH_WEEKS = 18
+
+_WINTER_2026_SHORT_GROUPS: frozenset[str] = frozenset(
+    {
+        "А861С",
+        "А862С",
+        "И421С",
+        "И422С",
+        "А821С",
+        "А521С",
+        "И922С",
+        "И921С",
+        "КВ22",
+        "КВ21",
+    }
+)
+
+_WINTER_2026_LONG_GROUPS: frozenset[str] = frozenset(
+    {
+        "И252Б",
+        "И427С",
+        "Е321С",
+        "Е322С",
+        "Е421С",
+        "Е422С",
+        "Е621С",
+        "Е121С",
+        "Е122С",
+        "А121С",
+        "А123С",
+        "А122С",
+        "А321С",
+        "А322С",
+        "А421С",
+        "А822С",
+        "А823С",
+        "Р123С",
+        "Р126С",
+        "Р725С",
+        "Р726С",
+        "Р727С",
+    }
+)
+
+_STD_GROUP_RE = re.compile(r"^В?[А-ЯЁ]\d(\d)\d([БС])$")
+_VUC_GROUP_RE = re.compile(r"^КВ(\d)\d$")
+_MAG_GROUP_RE = re.compile(r"(?:М\d{2}|М)$")
+
+
+@dataclass(frozen=True, slots=True)
+class WinterCalendarPeriod:
+    session_start: date
+    session_end: date
+    break_start: date
+    break_end: date
+    spring_start: date
+    is_sixth_year: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,3 +163,86 @@ def get_semester_info(
         week_number=clamped_week,
         week_key=week_key,
     )
+
+
+def get_winter_calendar_for_group(
+    group_name: str | None,
+    *,
+    academic_year: int = 2026,
+    spring_start: date | None = None,
+) -> WinterCalendarPeriod | None:
+    """Возвращает точные даты зимней сессии и каникул 2026/27 по группе/курсу."""
+    if academic_year != 2026:
+        return None
+
+    eff_spring = spring_start or date(2027, 2, 8)
+    break_end = eff_spring - timedelta(days=1)
+
+    short_period = WinterCalendarPeriod(
+        session_start=date(2026, 12, 28),
+        session_end=date(2027, 1, 24),
+        break_start=date(2027, 1, 25),
+        break_end=break_end,
+        spring_start=eff_spring,
+    )
+    long_period = WinterCalendarPeriod(
+        session_start=date(2026, 12, 28),
+        session_end=date(2027, 1, 31),
+        break_start=date(2027, 2, 1),
+        break_end=break_end,
+        spring_start=eff_spring,
+    )
+    sixth_period = WinterCalendarPeriod(
+        session_start=date(2026, 12, 28),
+        session_end=break_end,
+        break_start=eff_spring,
+        break_end=date(2027, 2, 28),
+        spring_start=date(2027, 3, 1),
+        is_sixth_year=True,
+    )
+
+    g = str(group_name or "").strip().upper()
+    if g in _WINTER_2026_SHORT_GROUPS:
+        return short_period
+    if g in _WINTER_2026_LONG_GROUPS:
+        return long_period
+    if g and _MAG_GROUP_RE.search(g):
+        return short_period
+
+    std_m = _STD_GROUP_RE.match(g)
+    if std_m:
+        year_digit, degree = std_m.group(1), std_m.group(2)
+        if year_digit in {"5", "4"}:
+            return short_period
+        if year_digit == "3":
+            return long_period if degree == "Б" else short_period
+        if year_digit == "1":
+            return sixth_period
+        return long_period
+
+    vuc_m = _VUC_GROUP_RE.match(g)
+    if vuc_m:
+        yd = vuc_m.group(1)
+        if yd == "1":
+            return sixth_period
+        return long_period if yd == "6" else short_period
+
+    return long_period
+
+
+def get_winter_day_status(
+    target_date: date,
+    group_name: str | None,
+    *,
+    spring_start: date | None = None,
+) -> tuple[str | None, WinterCalendarPeriod | None]:
+    """Определяет статус дня («session» | «vacation» | None) по графику 2026/27."""
+    acad_year = _academic_year_start(target_date)
+    period = get_winter_calendar_for_group(group_name, academic_year=acad_year, spring_start=spring_start)
+    if period is None:
+        return None, None
+    if period.session_start <= target_date <= period.session_end:
+        return "session", period
+    if period.break_start <= target_date <= period.break_end:
+        return "vacation", period
+    return None, None
