@@ -474,5 +474,7 @@
     "btn_wrapped": "✨ Итоги семестра",
     "btn_share_wrapped": "📤 Поделиться итогами",
     "btn_inline_share": "💬 В любой чат",
-    "wrapped_generating_notice": "✨ Генерирую Voenmeh Wrapped 2026 — пришлю карточку через пару секунд!"
+    "wrapped_generating_notice": "✨ Генерирую Voenmeh Wrapped 2026 — пришлю карточку через пару секунд!",
+    "theme_no_max_name": "🚫 Анти-МАКС",
+    "theme_no_max_desc": "Свободный выбор мессенджера · без смены пароля от Moodle"
 }
