@@ -206,6 +206,7 @@ class TestDialogsHubChecklistAndSchedulerDrip:
         hub_full = await get_referral_hub_data(dm)
         assert "3 / 3" in hub_full["referral_hub_text"] and "👈 вы" in hub_full["referral_hub_text"]
         assert hub_full["gost_bonus_unlocked"] is True
+        assert hub_full["show_share_group"] is True and "startgroup=" in hub_full["startgroup_url"]
 
         # Non-matching mock/return types hit the safe fallback branches in get_referral_hub_data
         udm_fallback = AsyncMock()
@@ -239,6 +240,7 @@ class TestDialogsHubChecklistAndSchedulerDrip:
         udm_full.get_passed_exams = AsyncMock(return_value=["2027-01-19:ЗИ"])
         chk_part = await get_exam_checklist_data(dm)
         assert "1 / 2" in chk_part["exam_checklist_text"] and chk_part["all_exams_passed"] is False
+        assert chk_part["btn_exams_card"]
 
         udm_full.get_passed_exams = AsyncMock(return_value=["2027-01-19:ЗИ", "2027-01-23:ТФ"])
         chk_done = await get_exam_checklist_data(dm)
