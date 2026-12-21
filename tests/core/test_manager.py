@@ -118,6 +118,7 @@ class TestTimetableManager:
                     "326*а": [],
                     "202*а(К.кл)": [],
                     "114; 440": [],
+                    "558*, 560*": [],
                     "216*_218*": [],
                     "Лаб. 250": [],
                     "СК-14": [],
@@ -128,6 +129,7 @@ class TestTimetableManager:
         )
         assert tm.find_classrooms("ауд. 322") == ["322*"]
         assert tm.find_classrooms("УЛК 326 a") == ["326*а"]
+        assert tm.find_classrooms("560") == ["558*, 560*"]
         assert tm.find_classrooms("202а") == ["202*а(К.кл)"]
         assert tm.find_classrooms("440") == ["114; 440"]
         assert tm.find_classrooms("218") == ["216*_218*"]

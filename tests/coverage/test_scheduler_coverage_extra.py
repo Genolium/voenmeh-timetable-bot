@@ -412,6 +412,7 @@ async def test_monitor_change_path_handles_every_exception(monkeypatch):
 
     old_ref = sched.TimetableManagerRef(MagicMock())
     monkeypatch.setattr(sched, "manager_ref", old_ref)
+    monkeypatch.setattr(sched, "global_timetable_manager_instance", None)
 
     await sched.monitor_schedule_changes(udm, redis, MagicMock())
 
@@ -419,6 +420,35 @@ async def test_monitor_change_path_handles_every_exception(monkeypatch):
     assert old_ref.get() is new_manager
     new_manager.set_semester_settings_manager.assert_called_once()
     assert sent and sent[0][0] == 101
+
+
+async def test_monitor_skips_admin_update_message_when_no_group_changed(monkeypatch):
+    redis = make_redis()
+    redis.get.return_value = b"old-hash"
+
+    new_data = {"__current_xml_hash__": "new-hash", "G1": {}}
+    monkeypatch.setattr(sched, "fetch_and_parse_all_schedules", AsyncMock(return_value=new_data))
+
+    new_manager = MagicMock()
+    new_manager.save_to_cache = AsyncMock()
+    new_manager.set_semester_settings_manager = MagicMock()
+    monkeypatch.setattr(sched, "TimetableManager", lambda *a, **k: new_manager)
+    monkeypatch.setattr(sched, "SemesterSettingsManager", MagicMock())
+    monkeypatch.setattr(sched, "send_schedule_diff_notifications", AsyncMock(return_value=set()))
+
+    old_ref = sched.TimetableManagerRef(MagicMock())
+    monkeypatch.setattr(sched, "manager_ref", old_ref)
+    monkeypatch.setattr(sched, "global_timetable_manager_instance", MagicMock())
+
+    send = MagicMock()
+    monkeypatch.setattr(sched, "send_message_task", send)
+    udm = make_udm()
+    udm.get_admin_users.return_value = [101]
+
+    await sched.monitor_schedule_changes(udm, redis, MagicMock())
+
+    send.send.assert_not_called()
+    assert redis.set.await_args_list[0].args == ("timetable:schedule_hash", "new-hash")
 
 
 # --------------------------------------------------------------------------- #
@@ -566,6 +596,31 @@ async def test_diff_notifications_outer_exception(monkeypatch):
     udm.get_all_users_with_groups.side_effect = RuntimeError("db down")
 
     await sched.send_schedule_diff_notifications(udm, MagicMock(), MagicMock())
+
+
+async def test_diff_notifications_skips_group_missing_in_new_snapshot(monkeypatch):
+    udm = make_udm()
+    udm.get_students_with_groups_and_language = AsyncMock(return_value=[(1, "G1", "ru")])
+    udm.get_admin_users = AsyncMock(return_value=[999])
+    udm.async_session_maker = MagicMock()
+
+    audit = MagicMock()
+    audit.record_changes = AsyncMock()
+    monkeypatch.setattr("core.audit_manager.AuditManager", MagicMock(return_value=audit))
+
+    old_manager = MagicMock()
+    new_manager = MagicMock()
+    old_manager.get_schedule_for_day = AsyncMock(return_value={"lessons": [{"time": "09:00-10:30", "subject": "Математика"}]})
+    new_manager.get_schedule_for_day = AsyncMock(return_value={"error": "Группа 'G1' не найдена."})
+
+    send = MagicMock()
+    monkeypatch.setattr(sched, "send_message_task", send)
+
+    changed = await sched.send_schedule_diff_notifications(udm, old_manager, new_manager)
+
+    assert changed == set()
+    audit.record_changes.assert_not_awaited()
+    send.send.assert_not_called()
 
 
 # --------------------------------------------------------------------------- #

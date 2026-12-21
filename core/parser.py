@@ -16,6 +16,7 @@ import defusedxml.ElementTree as ET
 
 from core.config import API_URL, FALLBACK_API_URL, MOSCOW_TZ, USER_AGENT
 from core.metrics import ERRORS_TOTAL, EXTERNAL_SERVICE_STATUS, PARSER_DURATION, PARSER_STATS, RETRIES_TOTAL
+from core.text_utils import normalize_schedule_list_field, normalize_schedule_text
 
 # Заготовки для условного кэширования
 _LAST_ETAG: str | None = None
@@ -57,6 +58,35 @@ def has_enough_groups(parsed_count: int, requested_count: int, ratio: float = MI
     if requested_count <= 0:
         return False
     return parsed_count >= max(1, int(requested_count * ratio))
+
+
+def compute_schedule_content_hash(all_schedules: dict[str, Any]) -> str:
+    """Вычисляет канонический MD5-хеш расписания, независимый от источника данных."""
+    canonical: dict[str, dict[str, dict[str, list[list[str]]]]] = {}
+    for group_name in sorted(k for k in all_schedules if not k.startswith("__")):
+        group_clean: dict[str, dict[str, list[list[str]]]] = {}
+        for week_key in ("odd", "even"):
+            week_raw = all_schedules[group_name].get(week_key) or {}
+            week_clean: dict[str, list[list[str]]] = {}
+            for day_title in sorted(week_raw):
+                lessons = sorted(
+                    [
+                        normalize_schedule_text(lesson.get("time")),
+                        normalize_schedule_text(lesson.get("subject")),
+                        normalize_schedule_text(lesson.get("type")),
+                        normalize_schedule_list_field(lesson.get("room")),
+                        normalize_schedule_list_field(lesson.get("teachers")),
+                    ]
+                    for lesson in week_raw[day_title]
+                )
+                if lessons:
+                    week_clean[day_title] = lessons
+            if week_clean:
+                group_clean[week_key] = week_clean
+        if group_clean:
+            canonical[group_name] = group_clean
+    payload = json.dumps(canonical, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.md5(payload, usedforsecurity=False).hexdigest()
 
 
 # Путь к fallback файлу с расписанием
@@ -220,10 +250,10 @@ async def fetch_and_parse_from_voenmeh_su(session: aiohttp.ClientSession | None 
                     start_time_str = start_time_token
                     end_time_str = "N/A"
 
-                kind = item.get("kind") or ""
-                subject = item.get("subject") or ""
-                lecturers = [teacher.strip() for teacher in (item.get("teachers") or []) if teacher and teacher.strip()]
-                rooms = [r.strip() for r in (item.get("rooms") or []) if r and r.strip()]
+                kind = normalize_schedule_text(item.get("kind"))
+                subject = normalize_schedule_text(item.get("subject"))
+                lecturers = [name for teacher in (item.get("teachers") or []) if (name := normalize_schedule_text(teacher))]
+                rooms = [room for r in (item.get("rooms") or []) if (room := normalize_schedule_list_field(r))]
                 classroom = ", ".join(rooms) if rooms else None
 
                 lesson_info = {
@@ -247,7 +277,7 @@ async def fetch_and_parse_from_voenmeh_su(session: aiohttp.ClientSession | None 
                     group_schedule["odd"].setdefault(day_title, []).append(lesson_info)
                     group_schedule["even"].setdefault(day_title, []).append(lesson_info.copy())
 
-                lesson_for_index = lesson_info.copy()
+                lesson_for_index: dict[str, Any] = lesson_info.copy()
                 lesson_for_index["day"] = day_title
                 lesson_for_index["week_code"] = week_code
                 lesson_for_index["groups"] = [lesson_info["group"]]
@@ -326,8 +356,7 @@ async def fetch_and_parse_from_voenmeh_su(session: aiohttp.ClientSession | None 
             "weeks": {"FirstWeek": "odd"},
             "source": "voenmeh.su",
         }
-        hash_seed = f"{meta.get('updated_at', '')}_{period_str}_{len(all_schedules)}"
-        all_schedules["__current_xml_hash__"] = hashlib.md5(hash_seed.encode("utf-8"), usedforsecurity=False).hexdigest()
+        all_schedules["__current_xml_hash__"] = compute_schedule_content_hash(all_schedules)
 
         _LAST_VOENMEH_SU_UPDATED_AT = meta_updated_at
 
@@ -413,7 +442,6 @@ async def _fetch_and_parse_legacy_xml(session: aiohttp.ClientSession | None = No
         if xml_data is None:
             xml_data = xml_bytes.decode("utf-8", errors="replace").strip()
 
-        current_hash = hashlib.md5(xml_bytes, usedforsecurity=False).hexdigest()
         root = ET.fromstring(xml_data)
 
         all_schedules: dict[str, Any] = {}
@@ -471,20 +499,18 @@ async def _fetch_and_parse_legacy_xml(session: aiohttp.ClientSession | None = No
                     time_raw = (time_tag.text or "").strip() if time_tag is not None else ""
                     if not time_raw:
                         time_raw = "N/A"
-                    discipline_raw = (discipline_tag.text or "").strip() if discipline_tag is not None else ""
-                    if not discipline_raw:
-                        discipline_raw = "N/A"
+                    discipline_raw = (
+                        normalize_schedule_text(discipline_tag.text if discipline_tag is not None else None) or "N/A"
+                    )
                     disc_parts = discipline_raw.split(" ", 1)
 
                     lecturers = [
-                        lecturer_el.text.strip()
+                        name
                         for lecturer_el in lesson_element.findall("Lecturers/Lecturer/ShortName")
-                        if lecturer_el.text and lecturer_el.text.strip()
+                        if (name := normalize_schedule_text(lecturer_el.text))
                     ]
                     classroom = (
-                        classroom_tag.text.strip("; ")
-                        if classroom_tag is not None and classroom_tag.text and classroom_tag.text.strip()
-                        else None
+                        normalize_schedule_list_field(classroom_tag.text if classroom_tag is not None else None) or None
                     )
 
                     time_tokens = time_raw.split()
@@ -560,7 +586,7 @@ async def _fetch_and_parse_legacy_xml(session: aiohttp.ClientSession | None = No
 
         all_schedules["__teachers_index__"] = {t: list(l.values()) for t, l in teachers_index.items()}
         all_schedules["__classrooms_index__"] = {c: list(l.values()) for c, l in classrooms_index.items()}
-        all_schedules["__current_xml_hash__"] = current_hash
+        all_schedules["__current_xml_hash__"] = compute_schedule_content_hash(all_schedules)
 
         logging.info(
             f"XML расписание успешно загружено. Найдено {len([k for k in all_schedules if not k.startswith('__')])} групп."
@@ -584,15 +610,15 @@ async def fetch_and_parse_all_schedules(session: aiohttp.ClientSession | None = 
     Асинхронно загружает и парсит актуальное расписание.
 
     Приоритет источников:
-      1. Основной официальный API https://voenmeh.su (с быстрым conditional check по updated_at)
-      2. Резервный XML с voenmeh.ru (с валидацией актуальности учебного года)
+      1. Основной официальный XML с voenmeh.ru (с валидацией актуальности учебного года)
+      2. Резервный API https://voenmeh.su (с быстрым conditional check по updated_at)
       3. Локальный fallback (fallback_schedule.json)
 
     Returns:
         dict при успешном обновлении, NOT_MODIFIED если источник не изменился,
         None если ни один источник не дал данные.
     """
-    logging.info("Загрузка полного расписания (основной источник: API voenmeh.su)...")
+    logging.info("Загрузка полного расписания (основной источник: XML voenmeh.ru)...")
 
     _started = time.monotonic()
     try:
@@ -612,34 +638,34 @@ async def fetch_and_parse_all_schedules(session: aiohttp.ClientSession | None = 
 
 
 async def _fetch_and_parse_all_schedules_impl(session: Any = None, force: bool = False) -> ParseResult:
-    # 1. Основной источник: voenmeh.su
-    try:
-        voenmeh_su_data = await fetch_and_parse_from_voenmeh_su(session=session, force=force)
-        if voenmeh_su_data is NOT_MODIFIED:
-            logging.info("Расписание на voenmeh.su не изменилось (условный запрос 304).")
-            return NOT_MODIFIED
-        if voenmeh_su_data:
-            logging.info("Расписание успешно получено с основного API voenmeh.su.")
-            await asyncio.to_thread(save_fallback_schedule, cast(dict[str, Any], voenmeh_su_data))
-            return voenmeh_su_data
-        logging.warning("voenmeh.su не вернул данные. Переход к резервному источнику XML...")
-    except Exception as e:
-        ERRORS_TOTAL.labels(source="parser_voenmeh_su").inc()
-        logging.warning(f"Не удалось получить расписание с voenmeh.su: {e}. Переход к резервному источнику XML...")
-
-    # 2. Резервный источник: XML с voenmeh.ru
+    # 1. Основной источник: XML с voenmeh.ru
     try:
         xml_data = await _fetch_and_parse_legacy_xml(session=session, force=force)
         if xml_data is NOT_MODIFIED:
             logging.info("XML расписание на voenmeh.ru не изменилось (304).")
             return NOT_MODIFIED
         if xml_data:
-            logging.info("Расписание успешно получено с резервного XML источника.")
+            logging.info("Расписание успешно получено с основного XML источника voenmeh.ru.")
             await asyncio.to_thread(save_fallback_schedule, cast(dict[str, Any], xml_data))
             return xml_data
+        logging.warning("XML voenmeh.ru не вернул данные. Переход к резервному источнику voenmeh.su...")
     except Exception as e:
         ERRORS_TOTAL.labels(source="parser_xml").inc()
-        logging.error(f"Ошибка резервного источника XML: {e}")
+        logging.warning(f"Не удалось получить расписание с XML voenmeh.ru: {e}. Переход к резервному источнику voenmeh.su...")
+
+    # 2. Резервный источник: voenmeh.su
+    try:
+        voenmeh_su_data = await fetch_and_parse_from_voenmeh_su(session=session, force=force)
+        if voenmeh_su_data is NOT_MODIFIED:
+            logging.info("Расписание на voenmeh.su не изменилось (условный запрос 304).")
+            return NOT_MODIFIED
+        if voenmeh_su_data:
+            logging.info("Расписание успешно получено с резервного API voenmeh.su.")
+            await asyncio.to_thread(save_fallback_schedule, cast(dict[str, Any], voenmeh_su_data))
+            return voenmeh_su_data
+    except Exception as e:
+        ERRORS_TOTAL.labels(source="parser_voenmeh_su").inc()
+        logging.error(f"Ошибка резервного источника voenmeh.su: {e}")
 
     # 3. Локальный оффлайн-fallback
     fallback_data = await asyncio.to_thread(load_fallback_schedule)

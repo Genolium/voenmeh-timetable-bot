@@ -11,6 +11,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, cast
 
 from core.i18n import i18n
+from core.text_utils import normalize_schedule_list_field, normalize_schedule_text
 
 logger = logging.getLogger(__name__)
 
@@ -59,13 +60,13 @@ class ScheduleDiffDetector:
 
     @staticmethod
     def _normalize_lesson(lesson: Dict[str, Any]) -> Dict[str, str]:
-        """Нормализует данные пары для сравнения."""
+        """Нормализует данные пары для сравнения (устойчиво к пробелам и ';' vs ',')."""
         return {
-            "time": str(lesson.get("time") or "").strip(),
-            "subject": str(lesson.get("subject") or "").strip(),
-            "type": str(lesson.get("type") or "").strip(),
-            "room": str(lesson.get("room") or "").strip(),
-            "teachers": str(lesson.get("teachers") or "").strip(),
+            "time": normalize_schedule_text(lesson.get("time")),
+            "subject": normalize_schedule_text(lesson.get("subject")),
+            "type": normalize_schedule_text(lesson.get("type")),
+            "room": normalize_schedule_list_field(lesson.get("room")),
+            "teachers": normalize_schedule_list_field(lesson.get("teachers")),
         }
 
     @staticmethod

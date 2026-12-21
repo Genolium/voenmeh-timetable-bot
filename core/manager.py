@@ -15,7 +15,7 @@ from core.semester_calendar import SemesterInfo, get_semester_info, get_winter_d
 from core.text_utils import normalize_classroom_query
 
 logger = logging.getLogger(__name__)
-_CLASSROOM_SPLIT_RE = re.compile(r"[;_]+")
+_CLASSROOM_SPLIT_RE = re.compile(r"[;,_]+")
 
 SCHEDULE_CACHE_KEYS = (
     REDIS_SCHEDULE_CACHE_KEY,

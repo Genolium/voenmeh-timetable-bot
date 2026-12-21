@@ -145,3 +145,23 @@ def normalize_classroom_query(query: str) -> str:
         text = stripped
     text = text.translate(_CLASSROOM_LATIN_MAP)
     return _CLASSROOM_STRIP_RE.sub("", text)
+
+
+_WHITESPACE_RE = re.compile(r"\s+")
+_LIST_SEP_RE = re.compile(r"\s*[;,]\s*")
+
+
+def normalize_schedule_text(value: object) -> str:
+    """Схлопывает любые пробельные символы и обрезает края."""
+    if value is None:
+        return ""
+    return _WHITESPACE_RE.sub(" ", str(value)).strip()
+
+
+def normalize_schedule_list_field(value: object) -> str:
+    """Нормализует поля-списки (аудитории, преподаватели): пробелы и разделители ';' / ',' -> ', '."""
+    cleaned = normalize_schedule_text(value)
+    if not cleaned:
+        return ""
+    parts = [part for part in _LIST_SEP_RE.split(cleaned) if part]
+    return ", ".join(parts)
