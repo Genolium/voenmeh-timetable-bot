@@ -66,8 +66,6 @@ async def test_fetch_and_parse_all_schedules(mocker, sample_xml_bytes):
 
 @pytest.mark.asyncio
 async def test_parser_success_builds_indexes(monkeypatch):
-    import hashlib
-
     from core import parser
 
     xml = (
@@ -124,7 +122,7 @@ async def test_parser_success_builds_indexes(monkeypatch):
 
     res = await parser.fetch_and_parse_all_schedules()
     assert res
-    assert res["__current_xml_hash__"] == hashlib.md5(xml).hexdigest()
+    assert res["__current_xml_hash__"] == parser.compute_schedule_content_hash(res)
     assert "G1" in res and "__teachers_index__" in res and "__classrooms_index__" in res
 
 
@@ -665,3 +663,94 @@ async def test_fetch_and_parse_all_schedules_uses_voenmeh_su_fallback(monkeypatc
             result = await fetch_and_parse_all_schedules()
             assert result == mock_voenmeh_su_data
             mock_save.assert_called_once_with(mock_voenmeh_su_data)
+
+
+@pytest.mark.asyncio
+async def test_canonical_hash_matches_across_xml_and_voenmeh_su():
+    """XML с двойными пробелами, ';' и пустой группой даёт тот же хеш, что и voenmeh.su."""
+    from core import parser
+
+    xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        "<Timetable>"
+        '<Period StartYear="2026" StartMonth="9" StartDay="1" />'
+        '<Group Number="EMPTY" />'
+        '<Group Number="А333Б"><Days><Day Title="Четверг"><GroupLessons>'
+        "<Lesson>"
+        "<Time>10:50 Нечетная</Time>"
+        "<Discipline>лаб ПРОЕКТИРОВ.  КА</Discipline>"
+        "<Lecturers><Lecturer><ShortName>Кочетков  А.Н.</ShortName></Lecturer></Lecturers>"
+        "<Classroom>558*; 560*; </Classroom>"
+        "<WeekCode>1</WeekCode>"
+        "</Lesson>"
+        "</GroupLessons></Day></Days></Group>"
+        "</Timetable>"
+    ).encode("utf-8")
+
+    class _XmlResp:
+        status = 200
+        headers = {}
+
+        async def read(self):
+            return xml
+
+        def raise_for_status(self):
+            return None
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class _XmlSess:
+        def get(self, *a, **k):
+            return _XmlResp()
+
+    meta_payload = {
+        "period": "ОСЕННИЙ СЕМЕСТР 2026/2027 уч. г.",
+        "groups": ["А333Б"],
+        "updated_at": "2026-09-10T09:16:14Z",
+    }
+    lessons_payload = {
+        "lessons": [
+            {
+                "day": 4,
+                "time": "10:50",
+                "week": "odd",
+                "kind": "лаб",
+                "subject": "ПРОЕКТИРОВ. КА",
+                "teachers": ["Кочетков А.Н."],
+                "rooms": ["558*", "560*"],
+            }
+        ]
+    }
+
+    class _ApiResp:
+        def __init__(self, data):
+            self.status = 200
+            self._data = data
+
+        async def json(self):
+            return self._data
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class _ApiSess:
+        def get(self, url, **k):
+            return _ApiResp(meta_payload if "meta" in str(url) else lessons_payload)
+
+    xml_res = await parser._fetch_and_parse_legacy_xml(session=_XmlSess(), force=True)
+    api_res = await parser.fetch_and_parse_from_voenmeh_su(session=_ApiSess(), force=True)
+
+    assert isinstance(xml_res, dict) and isinstance(api_res, dict)
+    xml_lesson = xml_res["А333Б"]["odd"]["Четверг"][0]
+    api_lesson = api_res["А333Б"]["odd"]["Четверг"][0]
+    assert xml_lesson["subject"] == api_lesson["subject"] == "ПРОЕКТИРОВ. КА"
+    assert xml_lesson["teachers"] == api_lesson["teachers"] == "Кочетков А.Н."
+    assert xml_lesson["room"] == api_lesson["room"] == "558*, 560*"
+    assert xml_res["__current_xml_hash__"] == api_res["__current_xml_hash__"]

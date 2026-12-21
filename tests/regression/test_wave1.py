@@ -130,7 +130,7 @@ def test_group_name_is_url_quoted():
 async def test_fetch_all_returns_not_modified_not_none():
     import core.parser as parser
 
-    with patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(return_value=NOT_MODIFIED)):
+    with patch("core.parser._fetch_and_parse_legacy_xml", AsyncMock(return_value=NOT_MODIFIED)):
         result = await parser.fetch_and_parse_all_schedules()
     assert result is NOT_MODIFIED
     assert result is not None

@@ -318,6 +318,33 @@ class TestScheduleDiffDetector:
         assert len(diff.changes) == 1
         assert diff.changes[0].change_type == ChangeType.ROOM_CHANGED
 
+    def test_compare_day_schedules_ignores_whitespace_and_separator_differences(self):
+        """Двойные пробелы и ';' vs ',' между источниками не дают ложных диффов."""
+        old_schedule = {
+            "lessons": [
+                {
+                    "time": "10:50-12:20",
+                    "subject": "ПРОЕКТИРОВ. КА",
+                    "type": "лаб",
+                    "room": "558*, 560*",
+                    "teachers": "Александров А.С., Кочетков А.Н.",
+                }
+            ]
+        }
+        new_schedule = {
+            "lessons": [
+                {
+                    "time": "10:50-12:20",
+                    "subject": "ПРОЕКТИРОВ.  КА",
+                    "type": "лаб",
+                    "room": "558*; 560*",
+                    "teachers": "Александров  А.С.; Кочетков  А.Н.",
+                }
+            ]
+        }
+
+        assert ScheduleDiffDetector.compare_day_schedules(old_schedule, new_schedule) == []
+
 
 class TestScheduleDiffFormatter:
     """Тесты для форматтера уведомлений об изменениях."""
