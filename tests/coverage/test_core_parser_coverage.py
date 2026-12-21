@@ -523,28 +523,15 @@ async def test_legacy_xml_close_failure(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_fetch_all_voenmeh_su_not_modified():
-    with patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(return_value=parser.NOT_MODIFIED)):
+async def test_fetch_all_xml_not_modified():
+    with patch("core.parser._fetch_and_parse_legacy_xml", AsyncMock(return_value=parser.NOT_MODIFIED)):
         assert await parser.fetch_and_parse_all_schedules() is parser.NOT_MODIFIED
 
 
 @pytest.mark.asyncio
-async def test_fetch_all_voenmeh_su_success():
-    data = {"__current_xml_hash__": "h", "G": {}}
-    with (
-        patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(return_value=data)),
-        patch("core.parser.save_fallback_schedule") as save,
-    ):
-        result = await parser.fetch_and_parse_all_schedules()
-    assert result == data
-    save.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_fetch_all_voenmeh_su_exception_then_xml_success():
+async def test_fetch_all_xml_success():
     data = {"__current_xml_hash__": "x", "G": {}}
     with (
-        patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(side_effect=RuntimeError("down"))),
         patch("core.parser._fetch_and_parse_legacy_xml", AsyncMock(return_value=data)),
         patch("core.parser.save_fallback_schedule") as save,
     ):
@@ -554,20 +541,33 @@ async def test_fetch_all_voenmeh_su_exception_then_xml_success():
 
 
 @pytest.mark.asyncio
-async def test_fetch_all_xml_not_modified():
+async def test_fetch_all_xml_exception_then_voenmeh_su_success():
+    data = {"__current_xml_hash__": "h", "G": {}}
     with (
-        patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(return_value=None)),
-        patch("core.parser._fetch_and_parse_legacy_xml", AsyncMock(return_value=parser.NOT_MODIFIED)),
+        patch("core.parser._fetch_and_parse_legacy_xml", AsyncMock(side_effect=RuntimeError("xml down"))),
+        patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(return_value=data)),
+        patch("core.parser.save_fallback_schedule") as save,
+    ):
+        result = await parser.fetch_and_parse_all_schedules()
+    assert result == data
+    save.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_fetch_all_voenmeh_su_not_modified():
+    with (
+        patch("core.parser._fetch_and_parse_legacy_xml", AsyncMock(return_value=None)),
+        patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(return_value=parser.NOT_MODIFIED)),
     ):
         assert await parser.fetch_and_parse_all_schedules() is parser.NOT_MODIFIED
 
 
 @pytest.mark.asyncio
-async def test_fetch_all_xml_exception_then_fallback():
+async def test_fetch_all_voenmeh_su_exception_then_fallback():
     data = {"__current_xml_hash__": "fb", "G": {}}
     with (
-        patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(return_value=None)),
-        patch("core.parser._fetch_and_parse_legacy_xml", AsyncMock(side_effect=RuntimeError("xml down"))),
+        patch("core.parser._fetch_and_parse_legacy_xml", AsyncMock(return_value=None)),
+        patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(side_effect=RuntimeError("down"))),
         patch("core.parser.load_fallback_schedule", return_value=data),
         patch("core.alert_sender.AlertSender") as alert_cls,
     ):
@@ -581,8 +581,8 @@ async def test_fetch_all_xml_exception_then_fallback():
 async def test_fetch_all_fallback_alert_sender_failure():
     data = {"__current_xml_hash__": "fb", "G": {}}
     with (
-        patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(return_value=None)),
         patch("core.parser._fetch_and_parse_legacy_xml", AsyncMock(return_value=None)),
+        patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(return_value=None)),
         patch("core.parser.load_fallback_schedule", return_value=data),
         patch("core.alert_sender.AlertSender", side_effect=RuntimeError("no sender")),
     ):
@@ -592,11 +592,56 @@ async def test_fetch_all_fallback_alert_sender_failure():
 @pytest.mark.asyncio
 async def test_fetch_all_no_data_available():
     with (
-        patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(return_value=None)),
         patch("core.parser._fetch_and_parse_legacy_xml", AsyncMock(return_value=None)),
+        patch("core.parser.fetch_and_parse_from_voenmeh_su", AsyncMock(return_value=None)),
         patch("core.parser.load_fallback_schedule", return_value=None),
     ):
         assert await parser.fetch_and_parse_all_schedules() is None
+
+
+def test_canonical_hash_and_schedule_text_normalization_edges():
+    from core.text_utils import normalize_schedule_list_field, normalize_schedule_text
+
+    assert normalize_schedule_text(None) == ""
+    assert normalize_schedule_text("  Кочетков  \t А.Н. ") == "Кочетков А.Н."
+    assert normalize_schedule_list_field(None) == ""
+    assert normalize_schedule_list_field(" ; , ") == ""
+    assert normalize_schedule_list_field("558*;  560*; ") == "558*, 560*"
+
+    schedules = {
+        "__metadata__": {},
+        "EMPTY": {"odd": {}, "even": {"Понедельник": []}},
+        "G1": {
+            "odd": {
+                "Вторник": [
+                    {
+                        "time": "10:50-12:20",
+                        "subject": "ПРОЕКТИРОВ.  КА",
+                        "type": "лаб",
+                        "room": "558*; 560*",
+                        "teachers": "Кочетков  А.Н.",
+                    }
+                ],
+                "Понедельник": [],
+            }
+        },
+    }
+    normalized = {
+        "G1": {
+            "odd": {
+                "Вторник": [
+                    {
+                        "time": "10:50-12:20",
+                        "subject": "ПРОЕКТИРОВ. КА",
+                        "type": "лаб",
+                        "room": "558*, 560*",
+                        "teachers": "Кочетков А.Н.",
+                    }
+                ]
+            }
+        }
+    }
+    assert parser.compute_schedule_content_hash(schedules) == parser.compute_schedule_content_hash(normalized)
 
 
 @pytest.mark.asyncio

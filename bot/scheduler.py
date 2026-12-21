@@ -677,19 +677,21 @@ async def monitor_schedule_changes(user_data_manager: UserDataManager, redis_cli
         except Exception as e:
             logger.warning(f"Не удалось очистить кэш изображений: {e}")
 
-        # Уведомляем администраторов о обновлении
-        try:
-            admin_users = await user_data_manager.get_admin_users()
-            admin_message = (
-                "🔄 <b>Расписание обновлено</b>\n\n"
-                "Обнаружены изменения в расписании.\n"
-                "Кэш изображений сброшен, новые картинки будут сгенерированы по запросу."
-            )
-            for admin_id in admin_users:
-                await asyncio.to_thread(send_message_task.send, admin_id, admin_message)
-                TASKS_SENT_TO_QUEUE.labels(actor_name="send_message_task").inc()
-        except Exception as e:
-            logger.warning(f"Не удалось уведомить администраторов: {e}")
+        # Уведомляем администраторов только при первом запуске или сбое diff-проверки;
+        # при реальных изменениях отчёт уже отправляет send_schedule_diff_notifications.
+        if changed_groups is None:
+            try:
+                admin_users = await user_data_manager.get_admin_users()
+                admin_message = (
+                    "🔄 <b>Расписание обновлено</b>\n\n"
+                    "Обнаружены изменения в расписании.\n"
+                    "Кэш изображений сброшен, новые картинки будут сгенерированы по запросу."
+                )
+                for admin_id in admin_users:
+                    await asyncio.to_thread(send_message_task.send, admin_id, admin_message)
+                    TASKS_SENT_TO_QUEUE.labels(actor_name="send_message_task").inc()
+            except Exception as e:
+                logger.warning(f"Не удалось уведомить администраторов: {e}")
 
 
 # --- Резервные копии расписания ---
@@ -878,6 +880,10 @@ async def send_schedule_diff_notifications(
                     # Получаем старое и новое расписание на дату
                     old_schedule = await old_manager.get_schedule_for_day(group_name, target_date=check_date)
                     new_schedule = await new_manager.get_schedule_for_day(group_name, target_date=check_date)
+
+                    # Если группа временно отсутствует в новом снапшоте, не шлём ложное удаление всех пар
+                    if isinstance(new_schedule, dict) and new_schedule.get("error"):
+                        continue
 
                     # Сравниваем расписания
                     diff = ScheduleDiffDetector.compare_group_schedules(

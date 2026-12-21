@@ -385,11 +385,9 @@ async def test_monitor_schedule_changes_with_changes(mock_user_data_manager, moc
     mock_manager.save_to_cache = AsyncMock()
     monkeypatch.setattr("bot.scheduler.TimetableManager", lambda *args: mock_manager)
 
-    # Добавляем mock для global_timetable_manager_instance в модуль
+    # Добавляем mock для global_timetable_manager_instance в модуль с откатом после теста
     mock_global_manager = MagicMock()
-    import bot.scheduler
-
-    bot.scheduler.global_timetable_manager_instance = mock_global_manager
+    monkeypatch.setattr("bot.scheduler.global_timetable_manager_instance", mock_global_manager)
 
     # Мокаем send_schedule_diff_notifications
     mock_diff_notifications = AsyncMock()
