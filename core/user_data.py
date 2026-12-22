@@ -711,6 +711,36 @@ class UserDataManager:
                 return int(row.cnt), rank
         return 0, 0
 
+    async def get_user_wrapped_personal(self, user_id: int, theme: str) -> Tuple[int, float]:
+        """Возвращает (дней в боте, % живых пользователей на выбранной теме)."""
+        safe_theme = theme or DEFAULT_THEME
+        async with self.async_session_maker() as session:
+            reg_date = await session.scalar(select(User.registration_date).where(User.user_id == user_id))
+            total_alive = await session.scalar(select(func.count(User.user_id)).where(User.is_blocked.is_(False)))
+            same_theme = await session.scalar(
+                select(func.count(User.user_id)).where(
+                    User.is_blocked.is_(False),
+                    User.theme == safe_theme,
+                )
+            )
+        days_in_bot = max(1, (now_msk_naive() - reg_date).days) if reg_date is not None else 0
+        total_cnt = int(total_alive or 0)
+        theme_pct = round(100.0 * int(same_theme or 0) / total_cnt, 1) if total_cnt > 0 else 0.0
+        return days_in_bot, theme_pct
+
+    async def get_alive_students_registration_days(self) -> Dict[int, int]:
+        """Возвращает {user_id: дней в боте} одним запросом для массовой рассылки Wrapped."""
+        now_dt = now_msk_naive()
+        async with self.async_session_maker() as session:
+            stmt = select(User.user_id, User.registration_date).where(
+                User.is_blocked.is_(False),
+                User.group.isnot(None),
+                User.group != "",
+                or_(User.user_type != "teacher", User.user_type.is_(None)),
+            )
+            rows = (await session.execute(stmt)).all()
+        return {int(row.user_id): max(1, (now_dt - row.registration_date).days) for row in rows if row.registration_date}
+
     async def get_small_groups_students(self, max_group_size: int = 7) -> List[Tuple[int, str, int, str]]:
         """Возвращает живых студентов из небольших групп (<= max_group_size) для привязки бесед."""
         async with self.async_session_maker() as session:

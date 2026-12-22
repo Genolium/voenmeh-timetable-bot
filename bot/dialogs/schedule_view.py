@@ -1363,6 +1363,7 @@ async def on_wrapped_click(callback: CallbackQuery, button: Button, manager: Dia
     lang = "ru"
     theme = "standard"
     grp_cnt, grp_rank, passed_cnt = 0, 0, 0
+    days_in_bot, theme_share_pct = 0, 0.0
     if udm:
         lang = (await udm.get_user_language(user_id)) or "ru"
         theme = (await udm.get_user_theme(user_id)) or "standard"
@@ -1372,9 +1373,13 @@ async def on_wrapped_click(callback: CallbackQuery, button: Button, manager: Dia
         passed = await udm.get_passed_exams(user_id)
         if isinstance(passed, list):
             passed_cnt = len(passed)
+        if hasattr(udm, "get_user_wrapped_personal"):
+            personal = await udm.get_user_wrapped_personal(user_id, theme)
+            if isinstance(personal, tuple) and len(personal) == 2:
+                days_in_bot, theme_share_pct = int(personal[0]), float(personal[1])
 
     track_event(manager.middleware_data, user_id, "domain", "wrapped", "wrapped_requested", {"group": group})
-    send_wrapped_card_task.send(user_id, group, theme, lang, grp_cnt, grp_rank, passed_cnt)
+    send_wrapped_card_task.send(user_id, group, theme, lang, grp_cnt, grp_rank, passed_cnt, days_in_bot, theme_share_pct)
     await callback.answer(i18n.get("wrapped_generating_notice", lang=lang))
 
 
