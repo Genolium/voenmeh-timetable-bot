@@ -5,6 +5,7 @@ import os
 import random
 import re
 import tempfile
+from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -1790,11 +1791,16 @@ async def on_wrapped_test_self(callback: CallbackQuery, button: Button, manager:
     theme = ((await udm.get_user_theme(admin_id)) if udm else None) or "standard"
     lang = ((await udm.get_user_language(admin_id)) if udm else None) or "ru"
     cnt, rank = 0, 0
+    days_in_bot, theme_share_pct = 0, 0.0
     if udm and hasattr(udm, "get_group_social_stats"):
         gs = await udm.get_group_social_stats(sample_group)
         if isinstance(gs, tuple) and len(gs) == 2:
             cnt, rank = int(gs[0]), int(gs[1])
-    send_wrapped_card_task.send(admin_id, sample_group, theme, lang, cnt, rank, 0)
+    if udm and hasattr(udm, "get_user_wrapped_personal"):
+        personal = await udm.get_user_wrapped_personal(admin_id, theme)
+        if isinstance(personal, tuple) and len(personal) == 2:
+            days_in_bot, theme_share_pct = int(personal[0]), float(personal[1])
+    send_wrapped_card_task.send(admin_id, sample_group, theme, lang, cnt, rank, 0, days_in_bot, theme_share_pct)
     await callback.answer(f"🧪 Тест Wrapped для {sample_group} поставлен в очередь!")
 
 
@@ -1809,6 +1815,17 @@ async def on_wrapped_confirm_send(callback: CallbackQuery, button: Button, manag
     if not recipients:
         await callback.answer("Нет подходящих получателей", show_alert=True)
         return
+    group_counts = Counter(grp for _, grp, _, _ in recipients)
+    ranked_groups = sorted(group_counts.items(), key=lambda item: (-item[1], item[0]))
+    group_ranks = {grp: idx for idx, (grp, _) in enumerate(ranked_groups, 1)}
+    theme_counts = Counter(theme for _, _, theme, _ in recipients)
+    total_recipients = len(recipients)
+    raw_days = (
+        await udm.get_alive_students_registration_days()
+        if udm and hasattr(udm, "get_alive_students_registration_days")
+        else {}
+    )
+    days_map = raw_days if isinstance(raw_days, dict) else {}
     bot = cast(Bot, manager.middleware_data.get("bot"))
     admin_id = callback.from_user.id
     track_event(
@@ -1817,7 +1834,7 @@ async def on_wrapped_confirm_send(callback: CallbackQuery, button: Button, manag
         "domain",
         "broadcast",
         "broadcast_started",
-        {"target": "wrapped_2026", "recipients": len(recipients)},
+        {"target": "wrapped_2026", "recipients": total_recipients},
     )
     await callback.answer("🚀 Рассылка Voenmeh Wrapped 2026 запущена...")
 
@@ -1825,7 +1842,20 @@ async def on_wrapped_confirm_send(callback: CallbackQuery, button: Button, manag
         sent_count = 0
         try:
             for uid, grp_up, theme, lang in recipients:
-                send_wrapped_card_task.send(uid, grp_up, theme, lang, 0, 0, 0)
+                grp_cnt = group_counts.get(grp_up, 0)
+                grp_rank = group_ranks.get(grp_up, 0)
+                theme_pct = round(100.0 * theme_counts.get(theme, 0) / total_recipients, 1)
+                send_wrapped_card_task.send(
+                    uid,
+                    grp_up,
+                    theme,
+                    lang,
+                    grp_cnt,
+                    grp_rank,
+                    0,
+                    int(days_map.get(uid, 0)),
+                    theme_pct,
+                )
                 TASKS_SENT_TO_QUEUE.labels(actor_name="send_wrapped_card_task").inc()
                 sent_count += 1
                 if sent_count % 50 == 0:

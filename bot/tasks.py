@@ -942,6 +942,8 @@ async def _send_wrapped_card(
     group_users_count: int = 0,
     group_rank: int = 0,
     passed_exams_count: int = 0,
+    days_in_bot: int = 0,
+    theme_share_pct: float = 0.0,
 ) -> None:
     """Отправляет карточку Voenmeh Wrapped в теме пользователя (с кэшем file_id)."""
     from core.bot_identity import build_wrapped_share_url
@@ -967,13 +969,22 @@ async def _send_wrapped_card(
             group_up,
             group_schedule,
             exam_entry,
+            all_schedules=tm._schedules if tm else None,
             group_users_count=group_users_count,
             group_rank=group_rank,
             passed_exams_count=passed_exams_count,
         )
         safe_lang = lang if lang in ("ru", "en", "zh") else "ru"
-        safe_theme = get_theme_meta(user_theme).id
-        caption = format_wrapped_caption(stats, lang=safe_lang)
+        theme_meta = get_theme_meta(user_theme)
+        safe_theme = theme_meta.id
+        theme_label = i18n.get(theme_meta.name_key, lang=safe_lang)
+        caption = format_wrapped_caption(
+            stats,
+            lang=safe_lang,
+            days_in_bot=days_in_bot,
+            theme_name=theme_label,
+            theme_share_pct=theme_share_pct,
+        )
         w_hash = compute_wrapped_hash(stats)
 
         markup = InlineKeyboardMarkup(
@@ -996,7 +1007,7 @@ async def _send_wrapped_card(
             "reply_markup": markup,
         }
         cache_key = f"WRAPPED_{sanitize_group_key(group_up)}_{safe_theme}_{safe_lang}_{w_hash}"
-        file_id_key = f"wrapped:file_id:v1:{cache_key}"
+        file_id_key = f"wrapped:file_id:v2:{cache_key}"
 
         bot = await get_worker_bot()
         try:
@@ -1052,6 +1063,8 @@ def send_wrapped_card_task(
     group_users_count: int = 0,
     group_rank: int = 0,
     passed_exams_count: int = 0,
+    days_in_bot: int = 0,
+    theme_share_pct: float = 0.0,
 ) -> None:
     run_async(
         _send_wrapped_card(
@@ -1062,6 +1075,8 @@ def send_wrapped_card_task(
             group_users_count=group_users_count,
             group_rank=group_rank,
             passed_exams_count=passed_exams_count,
+            days_in_bot=days_in_bot,
+            theme_share_pct=theme_share_pct,
         )
     )
 
