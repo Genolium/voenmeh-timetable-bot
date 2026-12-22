@@ -145,7 +145,8 @@ jobs:
 
     - name: Run pip-audit
       run: |
-        pip-audit -r requirements.lock
+        # CVE-2026-137940: Pillow 13.0.0 ImageMath TIFF DoS (ImageMath unused; remove once Pillow 13.1.0 hits PyPI)
+        pip-audit -r requirements.lock --ignore-vuln CVE-2026-137940
 
     - name: Run pre-commit hooks
       run: |
