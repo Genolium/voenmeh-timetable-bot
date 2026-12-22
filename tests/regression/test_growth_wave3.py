@@ -45,6 +45,7 @@ from core.wrapped import (
     _plural_hops,
     _plural_pairs,
     _plural_students,
+    _resolve_semester_period,
     _room_building_tag,
     compute_wrapped_hash,
     compute_wrapped_stats,
@@ -569,6 +570,26 @@ class TestWave3WrappedEngineAndRenderer:
         stats_plain = {**stats, "group_users_count": 0, "exams_total": 0}
         assert "Сессия" not in format_wrapped_caption(stats_plain)
 
+        # Semester period resolves January winter session to previous autumn year
+        assert _resolve_semester_period(date(2026, 12, 26)) == ("Осень", "2026", "Осень 2026")
+        assert _resolve_semester_period(date(2027, 1, 15)) == ("Осень", "2026", "Осень 2026")
+        assert _resolve_semester_period(date(2027, 5, 20)) == ("Весна", "2027", "Весна 2027")
+
+        stats_jan = compute_wrapped_stats("О735Б", sched, today=date(2027, 1, 10))
+        assert stats_jan["year_label"] == "2026" and stats_jan["period_label"] == "Осень 2026"
+        assert "Voenmeh Wrapped 2026" in format_wrapped_caption(stats_jan)
+
+        # Caption hides misleading 0/N when exam progress is unknown / zero
+        cap_unknown_progress = format_wrapped_caption(
+            {**stats_with_exams, "exams_total": 3, "exams_passed": 0},
+        )
+        assert "Сессия: <b>3 экз.</b>" in cap_unknown_progress
+        assert "0/3" not in cap_unknown_progress
+        cap_known_progress = format_wrapped_caption(
+            {**stats_with_exams, "exams_total": 3, "exams_passed": 1},
+        )
+        assert "Сессия: <b>1/3</b>" in cap_known_progress
+
     def test_wrapped_deeplinks_and_main_start(self):
         assert encode_wrapped_deeplink_payload("") == ""
         payload = encode_wrapped_deeplink_payload("О735Б")
@@ -600,13 +621,14 @@ class TestWave3WrappedEngineAndRenderer:
 
     @pytest.mark.asyncio
     async def test_generate_wrapped_image(self, tmp_path: Path):
-        stats = compute_wrapped_stats("О735Б", {}, today=date(2026, 12, 13))
+        stats = compute_wrapped_stats("О735Б", {}, today=date(2027, 1, 10))
         out = str(tmp_path / "wrapped.png")
         with patch("core.image_generator._render_html_to_png", new=AsyncMock(return_value=True)) as mock_render:
             ok_secret = await generate_wrapped_image(stats, out, user_theme="voenmeh_gold", lang="ru")
             ok_raster = await generate_wrapped_image(stats, out, user_theme="standard", lang="en")
         assert ok_secret is True and ok_raster is True
         assert mock_render.await_args_list[0].kwargs["viewport_size"] == {"width": 1080, "height": 1350}
+        assert "Осень 2026" in mock_render.await_args_list[0].args[0]
 
         with patch("core.image_generator.Environment", side_effect=RuntimeError("jinja err")):
             assert await generate_wrapped_image(stats, out) is False

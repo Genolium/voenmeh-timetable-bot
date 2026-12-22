@@ -771,7 +771,7 @@
       {% if user_theme == 'no_max' %}
       <div class="stage-meta"><span class="nomax-strike">MAX</span>— только Telegram</div>
       {% else %}
-      <div class="stage-meta">Осень {{ stats.year_label }}</div>
+      <div class="stage-meta">{{ stats.period_label or ('Осень ' ~ stats.year_label) }}</div>
       {% endif %}
     </header>
 
