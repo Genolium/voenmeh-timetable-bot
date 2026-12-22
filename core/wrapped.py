@@ -11,6 +11,7 @@ from datetime import date, datetime
 from typing import Any
 
 from core.config import MOSCOW_TZ
+from core.semester_calendar import get_semester_info
 
 _SLOT_ORDER: dict[str, int] = {
     "09:00": 1,
@@ -652,6 +653,14 @@ def _build_poster_dna_line(lecture_pct: int, practice_pct: int, lab_pct: int) ->
     return text[0].upper() + text[1:]
 
 
+def _resolve_semester_period(ref_day: date) -> tuple[str, str, str]:
+    """Определяет сезон и год учебного семестра (январь относится к прошлой осени)."""
+    info = get_semester_info(ref_day)
+    year = str(info.semester_start.year)
+    season = "Весна" if info.semester == "spring" else "Осень"
+    return season, year, f"{season} {year}"
+
+
 def compute_wrapped_stats(
     group: str,
     group_schedule: dict[str, Any],
@@ -776,7 +785,8 @@ def compute_wrapped_stats(
     )
 
     main_building = _infer_building(top_room)
-    exams_passed = min(int(passed_exams_count), len(exams_list))
+    season_label, year_label, period_label = _resolve_semester_period(ref_day)
+    exams_passed = max(0, min(int(passed_exams_count), len(exams_list)))
 
     hero_summary = _build_hero_summary(
         total_lessons=total_lessons,
@@ -815,7 +825,9 @@ def compute_wrapped_stats(
 
     return {
         "group": clean_group,
-        "year_label": str(ref_day.year),
+        "season_label": season_label,
+        "year_label": year_label,
+        "period_label": period_label,
         "total_lessons": total_lessons,
         "total_lessons_word": _plural_pairs(total_lessons),
         "total_hours": total_hours,
@@ -930,9 +942,12 @@ def format_wrapped_caption(
         social = f"\n👥 В группе <b>{group}</b> уже <b>{stats['group_users_count']}</b> чел. в боте{rank_part}"
 
     exams_line = ""
-    if int(stats.get("exams_total") or 0) > 0:
+    exams_total = int(stats.get("exams_total") or 0)
+    if exams_total > 0:
+        exams_passed = int(stats.get("exams_passed") or 0)
         next_label = html.escape(str(stats.get("next_exam_label") or ""))
-        exams_line = f"\n🎓 Сессия: <b>{stats.get('exams_passed', 0)}/{stats['exams_total']}</b> · {next_label}"
+        progress = f"{exams_passed}/{exams_total}" if exams_passed > 0 else f"{exams_total} экз."
+        exams_line = f"\n🎓 Сессия: <b>{progress}</b> · {next_label}"
 
     return (
         f"✨ <b>Voenmeh Wrapped {year} · {group}</b>\n"
