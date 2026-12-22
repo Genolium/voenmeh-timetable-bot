@@ -8,35 +8,42 @@
   <title>Voenmeh Wrapped {{ stats.year_label }} — {{ stats.group }}</title>
   <style>
     @font-face {
-      font-family: 'Segoe UI';
-      src: url('{{ assets_base }}/fonts/SegoeUI.ttf') format('truetype');
-      font-weight: 400;
+      font-family: 'Onest';
+      src: url('{{ assets_base }}/fonts/Onest-Variable.ttf') format('truetype');
+      font-weight: 100 900;
       font-style: normal;
       font-display: swap;
     }
 
-    @font-face {
-      font-family: 'Segoe UI';
-      src: url('{{ assets_base }}/fonts/SegoeUI-SemiBold.ttf') format('truetype');
-      font-weight: 600;
-      font-style: normal;
-      font-display: swap;
-    }
+    :root {
+      /* Strict 5-size type scale (DESIGN.md) */
+      --text-display: 92px;
+      --text-h1: 44px;
+      --text-h2: 30px;
+      --text-body: 22px;
+      --text-caption: 18px;
 
-    @font-face {
-      font-family: 'Segoe UI';
-      src: url('{{ assets_base }}/fonts/SegoeUI-Bold.ttf') format('truetype');
-      font-weight: 700;
-      font-style: normal;
-      font-display: swap;
-    }
+      /* Standard theme: luminous Voenmeh orange stage + obsidian matte sheet */
+      --art-base: #9a3412;
+      --art-pos: center 48%;
+      --scrim-strong: rgba(64, 10, 0, 0.38);
+      --scrim-mid: rgba(64, 10, 0, 0.12);
+      --scrim-clear: rgba(64, 10, 0, 0);
+      --scrim-top: rgba(48, 8, 0, 0.18);
+      --scrim-bottom: rgba(17, 16, 20, 0.88);
+      --hero-ink: #ffffff;
+      --hero-muted: rgba(255, 255, 255, 0.90);
+      --hero-accent: #fff3d6;
 
-    @font-face {
-      font-family: 'Saira';
-      src: url('{{ assets_base }}/fonts/Saira.ttf') format('truetype');
-      font-weight: 700;
-      font-style: normal;
-      font-display: swap;
+      --sheet-bg: #111014;
+      --sheet-edge: transparent;
+      --surface-elevated: #1b1920;
+      --ink: #faf7f2;
+      --ink-muted: #b5aca2;
+      --line: rgba(250, 247, 242, 0.12);
+      --bar-idle: #524c58;
+      --accent: #ff6b35;
+      --nomax-strike: #ff5a52;
     }
 
     * {
@@ -47,254 +54,802 @@
 
     body {
       width: 1080px;
-      min-height: 1350px;
-      font-family: {{ font_family_body | safe }};
-      color: #f8fafc;
-      background-color: #131126;
-      background-image:
-        linear-gradient(155deg, rgba(11, 10, 26, 0.72) 0%, rgba(20, 18, 48, 0.78) 55%, rgba(8, 12, 28, 0.88) 100%)
-        {% if bg_image %}, url('{{ bg_image }}'){% endif %};
-      background-size: cover;
-      background-position: center;
+      height: 1350px;
+      overflow: hidden;
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
-      padding: 54px;
+      background-color: var(--sheet-bg);
+      color: var(--ink);
+      font-family: {% if lang == 'zh' %}{{ font_family_body | safe }}, {% endif %}'Onest', sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
 
+    /* === Core Dark Themes === */
+    body.theme-dark,
+    body.theme-oled {
+      --art-base: #07090f;
+      --scrim-strong: rgba(6, 8, 14, 0.72);
+      --scrim-mid: rgba(6, 8, 14, 0.32);
+      --scrim-clear: rgba(6, 8, 14, 0);
+      --scrim-top: rgba(6, 8, 14, 0.40);
+      --scrim-bottom: rgba(7, 9, 15, 0.78);
+      --hero-accent: #8cb4ff;
+      --sheet-bg: #080b12;
+      --sheet-edge: rgba(218, 228, 248, 0.14);
+      --surface-elevated: #121723;
+      --ink: #f4f6fb;
+      --ink-muted: #a1abc0;
+      --line: rgba(218, 228, 248, 0.14);
+      --bar-idle: #3f4a62;
+      --accent: #7aa7ff;
+    }
+
+    body.theme-orbit {
+      --art-base: #060b16;
+      --art-pos: center 78%;
+      --scrim-strong: rgba(6, 11, 22, 0.72);
+      --scrim-mid: rgba(6, 11, 22, 0.28);
+      --scrim-clear: rgba(6, 11, 22, 0);
+      --scrim-top: rgba(6, 11, 22, 0.36);
+      --scrim-bottom: rgba(8, 13, 22, 0.62);
+      --hero-accent: #56ccf2;
+      --sheet-bg: #080d16;
+      --sheet-edge: rgba(203, 221, 244, 0.14);
+      --surface-elevated: #111926;
+      --ink: #f3f7fc;
+      --ink-muted: #9eb1c8;
+      --line: rgba(203, 221, 244, 0.14);
+      --bar-idle: #3c4d66;
+      --accent: #38bdf8;
+    }
+
+    body.theme-winter {
+      --art-base: #071120;
+      --art-pos: center 84%;
+      --scrim-strong: rgba(7, 17, 32, 0.78);
+      --scrim-mid: rgba(7, 17, 32, 0.34);
+      --scrim-clear: rgba(7, 17, 32, 0);
+      --scrim-top: rgba(7, 17, 32, 0.38);
+      --scrim-bottom: rgba(8, 19, 34, 0.56);
+      --hero-accent: #fcd34d;
+      --sheet-bg: #081322;
+      --sheet-edge: rgba(186, 216, 247, 0.16);
+      --surface-elevated: #112138;
+      --ink: #f4f8fd;
+      --ink-muted: #a3bcd8;
+      --line: rgba(186, 216, 247, 0.16);
+      --bar-idle: #3d5678;
+      --accent: #fbbf24;
+    }
+
+    body.theme-no_max {
+      --art-base: #090a0e;
+      --art-pos: center 22%;
+      --scrim-strong: rgba(9, 10, 14, 0.64);
+      --scrim-mid: rgba(9, 10, 14, 0.22);
+      --scrim-clear: rgba(9, 10, 14, 0);
+      --scrim-top: rgba(9, 10, 14, 0.44);
+      --scrim-bottom: rgba(11, 12, 16, 0.64);
+      --hero-accent: #ff5a52;
+      --sheet-bg: #0b0c10;
+      --sheet-edge: rgba(245, 246, 249, 0.14);
+      --surface-elevated: #15171f;
+      --ink: #f5f6f9;
+      --ink-muted: #a4a8b5;
+      --line: rgba(245, 246, 249, 0.14);
+      --bar-idle: #444857;
+      --accent: #f04438;
+    }
+
+    body.theme-classic,
+    body.theme-blueprint,
+    body.theme-space,
+    body.theme-nord,
+    body.theme-rain,
+    body.theme-hud {
+      --art-base: #0b1628;
+      --scrim-strong: rgba(9, 18, 34, 0.72);
+      --scrim-mid: rgba(9, 18, 34, 0.30);
+      --scrim-clear: rgba(9, 18, 34, 0);
+      --scrim-top: rgba(9, 18, 34, 0.34);
+      --scrim-bottom: rgba(10, 18, 32, 0.66);
+      --hero-accent: #7dd3fc;
+      --sheet-bg: #0a1220;
+      --sheet-edge: rgba(186, 230, 253, 0.16);
+      --surface-elevated: #131f33;
+      --ink: #f0f7ff;
+      --ink-muted: #a2bad3;
+      --line: rgba(186, 230, 253, 0.16);
+      --bar-idle: #3f5573;
+      --accent: #38bdf8;
+    }
+
+    body.theme-coffee,
+    body.theme-dune,
+    body.theme-amber {
+      --art-base: #1b120b;
+      --scrim-strong: rgba(22, 14, 8, 0.72);
+      --scrim-mid: rgba(22, 14, 8, 0.28);
+      --scrim-clear: rgba(22, 14, 8, 0);
+      --scrim-top: rgba(22, 14, 8, 0.36);
+      --scrim-bottom: rgba(20, 14, 9, 0.68);
+      --hero-accent: #f8cca0;
+      --sheet-bg: #140e09;
+      --sheet-edge: rgba(248, 204, 160, 0.16);
+      --surface-elevated: #211810;
+      --ink: #fbf2e7;
+      --ink-muted: #c2aa92;
+      --line: rgba(248, 204, 160, 0.16);
+      --bar-idle: #5b4837;
+      --accent: #f5b971;
+    }
+
+    body.theme-cherry,
+    body.theme-vice,
+    body.theme-cyberpunk {
+      --art-base: #1b0711;
+      --scrim-strong: rgba(22, 6, 14, 0.70);
+      --scrim-mid: rgba(22, 6, 14, 0.28);
+      --scrim-clear: rgba(22, 6, 14, 0);
+      --scrim-top: rgba(22, 6, 14, 0.34);
+      --scrim-bottom: rgba(19, 8, 15, 0.68);
+      --hero-accent: #fda4af;
+      --sheet-bg: #13080f;
+      --sheet-edge: rgba(253, 164, 175, 0.16);
+      --surface-elevated: #21111a;
+      --ink: #fff4f6;
+      --ink-muted: #c7a4b2;
+      --line: rgba(253, 164, 175, 0.16);
+      --bar-idle: #5c3e4d;
+      --accent: #fb7185;
+    }
+
+    body.theme-sunset {
+      --art-base: #241008;
+      --scrim-strong: rgba(28, 12, 6, 0.66);
+      --scrim-mid: rgba(28, 12, 6, 0.24);
+      --scrim-clear: rgba(28, 12, 6, 0);
+      --scrim-top: rgba(28, 12, 6, 0.30);
+      --scrim-bottom: rgba(22, 11, 8, 0.66);
+      --hero-accent: #fdba74;
+      --sheet-bg: #160b08;
+      --sheet-edge: rgba(253, 186, 116, 0.16);
+      --surface-elevated: #251510;
+      --ink: #fff4ec;
+      --ink-muted: #c9ab98;
+      --line: rgba(253, 186, 116, 0.16);
+      --bar-idle: #5e4439;
+      --accent: #fb923c;
+    }
+
+    body.theme-matrix {
+      --art-base: #06130b;
+      --scrim-strong: rgba(6, 18, 10, 0.72);
+      --scrim-mid: rgba(6, 18, 10, 0.30);
+      --scrim-clear: rgba(6, 18, 10, 0);
+      --scrim-top: rgba(6, 18, 10, 0.36);
+      --scrim-bottom: rgba(7, 16, 10, 0.70);
+      --hero-accent: #86efac;
+      --sheet-bg: #07100a;
+      --sheet-edge: rgba(134, 239, 172, 0.16);
+      --surface-elevated: #112016;
+      --ink: #effdf4;
+      --ink-muted: #98bda5;
+      --line: rgba(134, 239, 172, 0.16);
+      --bar-idle: #3c5c46;
+      --accent: #4ade80;
+    }
+
+    /* === Light Themes === */
+    body.theme-light,
+    body.theme-frost {
+      --art-base: #dce8f5;
+      --art-pos: center 45%;
+      --scrim-strong: rgba(247, 250, 255, 0.88);
+      --scrim-mid: rgba(247, 250, 255, 0.48);
+      --scrim-clear: rgba(247, 250, 255, 0.08);
+      --scrim-top: rgba(247, 250, 255, 0.36);
+      --scrim-bottom: rgba(247, 250, 255, 0.56);
+      --hero-ink: #0f172a;
+      --hero-muted: #3d516b;
+      --hero-accent: #0369a1;
+      --sheet-bg: #f7faff;
+      --sheet-edge: rgba(15, 23, 42, 0.12);
+      --surface-elevated: #eaf1fb;
+      --ink: #0f172a;
+      --ink-muted: #42546a;
+      --line: rgba(15, 23, 42, 0.12);
+      --bar-idle: #aebed1;
+      --accent: #0369a1;
+    }
+
+    body.theme-sakura {
+      --art-base: #fbe6ee;
+      --art-pos: center 35%;
+      --scrim-strong: rgba(255, 246, 250, 0.88);
+      --scrim-mid: rgba(255, 246, 250, 0.45);
+      --scrim-clear: rgba(255, 246, 250, 0.05);
+      --scrim-top: rgba(255, 246, 250, 0.62);
+      --scrim-bottom: rgba(253, 246, 248, 0.52);
+      --hero-ink: #23101a;
+      --hero-muted: #66384f;
+      --hero-accent: #b8185a;
+      --sheet-bg: #fdf6f8;
+      --sheet-edge: rgba(157, 23, 77, 0.14);
+      --surface-elevated: #f5e6ec;
+      --ink: #23101a;
+      --ink-muted: #66384f;
+      --line: rgba(157, 23, 77, 0.14);
+      --bar-idle: #d2b2c0;
+      --accent: #b8185a;
+    }
+
+    body.theme-matcha {
+      --art-base: #dfeee2;
+      --art-pos: center 45%;
+      --scrim-strong: rgba(244, 250, 245, 0.88);
+      --scrim-mid: rgba(244, 250, 245, 0.46);
+      --scrim-clear: rgba(244, 250, 245, 0.06);
+      --scrim-top: rgba(244, 250, 245, 0.30);
+      --scrim-bottom: rgba(244, 250, 245, 0.54);
+      --hero-ink: #12261a;
+      --hero-muted: #3c5c48;
+      --hero-accent: #166534;
+      --sheet-bg: #f4faf5;
+      --sheet-edge: rgba(22, 101, 52, 0.14);
+      --surface-elevated: #e5f1e7;
+      --ink: #12261a;
+      --ink-muted: #3c5c48;
+      --line: rgba(22, 101, 52, 0.14);
+      --bar-idle: #aac2af;
+      --accent: #166534;
+    }
+
+    body.theme-paper {
+      --art-base: #ebe2d3;
+      --art-pos: center 45%;
+      --scrim-strong: rgba(248, 243, 234, 0.88);
+      --scrim-mid: rgba(248, 243, 234, 0.46);
+      --scrim-clear: rgba(248, 243, 234, 0.06);
+      --scrim-top: rgba(248, 243, 234, 0.32);
+      --scrim-bottom: rgba(248, 243, 234, 0.54);
+      --hero-ink: #1f1711;
+      --hero-muted: #5c4b3c;
+      --hero-accent: #9a3412;
+      --sheet-bg: #f8f3ea;
+      --sheet-edge: rgba(120, 53, 15, 0.14);
+      --surface-elevated: #ede4d5;
+      --ink: #1f1711;
+      --ink-muted: #5c4b3c;
+      --line: rgba(120, 53, 15, 0.14);
+      --bar-idle: #c5b6a0;
+      --accent: #9a3412;
+    }
+
+    body.theme-notebook {
+      --art-base: #e7edf6;
+      --art-pos: center 45%;
+      --scrim-strong: rgba(247, 249, 253, 0.90);
+      --scrim-mid: rgba(247, 249, 253, 0.50);
+      --scrim-clear: rgba(247, 249, 253, 0.08);
+      --scrim-top: rgba(247, 249, 253, 0.32);
+      --scrim-bottom: rgba(247, 249, 253, 0.54);
+      --hero-ink: #111c33;
+      --hero-muted: #405070;
+      --hero-accent: #1d4ed8;
+      --sheet-bg: #f7f9fd;
+      --sheet-edge: rgba(29, 78, 216, 0.14);
+      --surface-elevated: #e8eef8;
+      --ink: #111c33;
+      --ink-muted: #405070;
+      --line: rgba(29, 78, 216, 0.14);
+      --bar-idle: #aebcd6;
+      --accent: #1d4ed8;
+    }
+
+    body.theme-lavender {
+      --art-base: #ede6f7;
+      --art-pos: center 45%;
+      --scrim-strong: rgba(250, 247, 253, 0.88);
+      --scrim-mid: rgba(250, 247, 253, 0.48);
+      --scrim-clear: rgba(250, 247, 253, 0.06);
+      --scrim-top: rgba(250, 247, 253, 0.30);
+      --scrim-bottom: rgba(250, 247, 253, 0.54);
+      --hero-ink: #1e1330;
+      --hero-muted: #554270;
+      --hero-accent: #7e22ce;
+      --sheet-bg: #faf7fd;
+      --sheet-edge: rgba(126, 34, 206, 0.14);
+      --surface-elevated: #eee6f7;
+      --ink: #1e1330;
+      --ink-muted: #554270;
+      --line: rgba(126, 34, 206, 0.14);
+      --bar-idle: #c2b2d6;
+      --accent: #7e22ce;
+    }
+
+    /* === Procedural Secret Themes === */
     body.theme-voenmeh_gold {
+      --art-base: #130d06;
+      --hero-accent: #fcd34d;
+      --sheet-bg: #0f0a05;
+      --sheet-edge: rgba(251, 191, 36, 0.18);
+      --surface-elevated: #1c1309;
+      --ink: #fbf4e4;
+      --ink-muted: #c2b08d;
+      --line: rgba(251, 191, 36, 0.18);
+      --bar-idle: #59472e;
+      --accent: #f5b942;
+    }
+
+    body.theme-voenmeh_gold .hero-stage {
       background-image:
-        radial-gradient(circle at 15% 15%, rgba(251, 191, 36, 0.28), transparent 48%),
-        radial-gradient(circle at 88% 82%, rgba(217, 119, 6, 0.24), transparent 52%),
-        linear-gradient(145deg, #110b04 0%, #221706 52%, #0e0a04 100%);
+        radial-gradient(circle at 84% 38%, rgba(245, 158, 11, 0.42), transparent 52%),
+        linear-gradient(135deg, #0d0904 0%, #241807 62%, #130d06 100%);
     }
 
     body.theme-aurora {
+      --art-base: #061822;
+      --hero-accent: #5eead4;
+      --sheet-bg: #06121a;
+      --sheet-edge: rgba(94, 234, 212, 0.18);
+      --surface-elevated: #10212d;
+      --ink: #effcf9;
+      --ink-muted: #98bdb7;
+      --line: rgba(94, 234, 212, 0.18);
+      --bar-idle: #385966;
+      --accent: #2dd4bf;
+    }
+
+    body.theme-aurora .hero-stage {
       background-image:
-        radial-gradient(circle at 18% 14%, rgba(45, 212, 191, 0.28), transparent 46%),
-        radial-gradient(circle at 82% 24%, rgba(167, 139, 250, 0.25), transparent 46%),
-        linear-gradient(145deg, #04131c 0%, #082330 52%, #0a1428 100%);
+        radial-gradient(circle at 82% 36%, rgba(45, 212, 191, 0.42), transparent 50%),
+        radial-gradient(circle at 64% 88%, rgba(129, 140, 248, 0.30), transparent 48%),
+        linear-gradient(135deg, #041118 0%, #092432 58%, #071525 100%);
     }
 
     body.theme-cosmos_404 {
+      --art-base: #0d0820;
+      --hero-accent: #fda4af;
+      --sheet-bg: #090616;
+      --sheet-edge: rgba(196, 181, 253, 0.18);
+      --surface-elevated: #15102b;
+      --ink: #f7f4ff;
+      --ink-muted: #b5aad2;
+      --line: rgba(196, 181, 253, 0.18);
+      --bar-idle: #49406b;
+      --accent: #fb7185;
+    }
+
+    body.theme-cosmos_404 .hero-stage {
       background-image:
-        radial-gradient(circle at 82% 16%, rgba(244, 63, 94, 0.28), transparent 46%),
-        radial-gradient(circle at 18% 84%, rgba(99, 102, 241, 0.30), transparent 50%),
-        linear-gradient(140deg, #070515 0%, #140c30 55%, #070a1e 100%);
+        radial-gradient(circle at 84% 34%, rgba(244, 63, 94, 0.38), transparent 48%),
+        radial-gradient(circle at 68% 90%, rgba(99, 102, 241, 0.38), transparent 52%),
+        linear-gradient(135deg, #070515 0%, #190e38 60%, #0a091f 100%);
     }
 
-    .top-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-
-    .brand-tag {
-      font-family: {{ font_family_header | safe }};
-      font-size: 26px;
-      font-weight: 700;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: rgba(248, 250, 252, 0.88);
-    }
-
-    .group-pill {
-      padding: 12px 26px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.14);
-      border: 1.5px solid rgba(255, 255, 255, 0.28);
-      backdrop-filter: blur(12px);
-      font-size: 28px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-    }
-
-    .hero-card {
-      margin-top: 28px;
-      padding: 44px;
-      border-radius: 32px;
-      background: rgba(15, 23, 42, 0.62);
-      border: 1.5px solid rgba(255, 255, 255, 0.2);
-      backdrop-filter: blur(14px);
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
-    }
-
-    .archetype-pill {
-      display: inline-block;
-      padding: 10px 22px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.14);
-      font-size: 24px;
-      font-weight: 600;
-      margin-bottom: 18px;
-    }
-
-    body.theme-voenmeh_gold .archetype-pill {
-      background: rgba(251, 191, 36, 0.22);
-      color: #fde68a;
-    }
-
-    body.theme-aurora .archetype-pill {
-      background: rgba(45, 212, 191, 0.22);
-      color: #99f6e4;
-    }
-
-    body.theme-cosmos_404 .archetype-pill {
-      background: rgba(244, 63, 94, 0.24);
-      color: #fecdd3;
-    }
-
-    body.theme-no_max .archetype-pill {
-      background: rgba(255, 46, 85, 0.22);
-      border: 1px solid rgba(255, 46, 85, 0.55);
-      color: #fecdd3;
-    }
-
-    .hero-number {
-      font-family: 'Saira', {{ font_family_header | safe }};
-      font-size: 112px;
-      line-height: 1.0;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-    }
-
-    .hero-subtitle {
-      margin-top: 10px;
-      font-size: 32px;
-      font-weight: 600;
-      color: rgba(248, 250, 252, 0.9);
-    }
-
-    .hero-meta {
-      margin-top: 14px;
-      font-size: 24px;
-      color: rgba(226, 232, 240, 0.78);
-    }
-
-    .stats-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 24px;
-      margin-top: 26px;
-    }
-
-    .stat-card {
-      padding: 30px;
-      border-radius: 26px;
-      background: rgba(15, 23, 42, 0.58);
-      border: 1.5px solid rgba(255, 255, 255, 0.16);
-      backdrop-filter: blur(12px);
+    /* === Act 1: Theme Artwork Hero Stage (520px) === */
+    .hero-stage {
+      height: 520px;
+      position: relative;
+      flex-shrink: 0;
+      padding: 40px 64px 48px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      min-height: 220px;
+      background-color: var(--art-base);
+      color: var(--hero-ink);
+      background-image:
+        linear-gradient(100deg, var(--scrim-strong) 0%, var(--scrim-mid) 56%, var(--scrim-clear) 100%),
+        linear-gradient(180deg, var(--scrim-top) 0%, transparent 42%, var(--scrim-bottom) 100%)
+        {% if bg_image %}, url('{{ bg_image }}'){% endif %};
+      background-size: cover;
+      background-position: var(--art-pos);
     }
 
-    .stat-label {
-      font-size: 20px;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: rgba(203, 213, 225, 0.8);
-      font-weight: 600;
+    /* Seamless feather on standard theme from Voenmeh orange into obsidian sheet */
+    body.theme-standard .hero-stage {
+      background-image:
+        linear-gradient(100deg, var(--scrim-strong) 0%, var(--scrim-mid) 56%, var(--scrim-clear) 100%),
+        linear-gradient(180deg, var(--scrim-top) 0%, transparent 52%, rgba(17, 16, 20, 0.56) 80%, #111014 100%)
+        {% if bg_image %}, url('{{ bg_image }}'){% endif %};
     }
 
-    .stat-value {
-      margin-top: 14px;
-      font-size: 31px;
-      line-height: 1.22;
+    .stage-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 24px;
+    }
+
+    .group-code {
+      font-size: var(--text-h1);
+      font-weight: 800;
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+      font-variant-numeric: tabular-nums;
+      color: var(--hero-ink);
+    }
+
+    .stage-meta {
+      font-size: var(--text-body);
+      font-weight: 500;
+      line-height: 1.40;
+      color: var(--hero-muted);
+      white-space: nowrap;
+    }
+
+    .nomax-strike {
+      text-decoration: line-through;
+      text-decoration-color: var(--nomax-strike);
+      text-decoration-thickness: 3px;
+      margin-right: 8px;
+    }
+
+    .hero-block {
+      max-width: 720px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .hero-archetype {
+      font-size: var(--text-display);
+      font-weight: 800;
+      line-height: 0.98;
+      letter-spacing: -0.035em;
+      color: var(--hero-ink);
+    }
+
+    .hero-stat {
+      font-size: var(--text-display);
+      font-weight: 800;
+      line-height: 0.98;
+      letter-spacing: -0.035em;
+      font-variant-numeric: tabular-nums;
+      color: var(--hero-accent);
+    }
+
+    /* === Act 2: Solid Editorial Sheet (830px) === */
+    .sheet {
+      height: 830px;
+      flex-shrink: 0;
+      background-color: var(--sheet-bg);
+      border-top: 1px solid var(--sheet-edge);
+      padding: 40px 64px 40px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .lead-band {
+      padding-bottom: 32px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .lead-copy {
+      font-size: var(--text-h2);
+      font-weight: 500;
+      line-height: 1.36;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      max-width: 920px;
+    }
+
+    .pillars-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 32px;
+      padding: 32px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .pillar {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .field-label {
+      font-size: var(--text-caption);
+      font-weight: 500;
+      line-height: 1.35;
+      color: var(--ink-muted);
+    }
+
+    .pillar-value {
+      font-size: var(--text-h1);
+      font-weight: 800;
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pillar-value.is-accent {
+      color: var(--accent);
+    }
+
+    .pillar-detail {
+      font-size: var(--text-body);
+      font-weight: 500;
+      line-height: 1.40;
+      color: var(--ink-muted);
+    }
+
+    /* === Asymmetric Editorial Split === */
+    .editorial-split {
+      display: grid;
+      grid-template-columns: 1.12fr 0.88fr;
+      gap: 40px;
+      padding: 32px 0;
+      flex: 1;
+      align-items: center;
+      min-height: 0;
+    }
+
+    .anchors-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      min-width: 0;
+    }
+
+    .anchor {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .anchor-title {
+      font-size: var(--text-h2);
       font-weight: 700;
+      line-height: 1.32;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
       word-break: break-word;
     }
 
-    .stat-foot {
-      margin-top: 12px;
-      font-size: 21px;
-      color: rgba(226, 232, 240, 0.75);
+    .anchor-meta {
+      font-size: var(--text-body);
+      font-weight: 500;
+      line-height: 1.40;
+      color: var(--ink-muted);
     }
 
-    .footer-bar {
-      margin-top: 26px;
-      padding: 26px 32px;
-      border-radius: 24px;
-      background: rgba(15, 23, 42, 0.68);
-      border: 1.5px solid rgba(255, 255, 255, 0.16);
+    /* Single solid matte tonal plate (no blur, no shadow, no border soup) */
+    .rhythm-panel {
+      background-color: var(--surface-elevated);
+      border-radius: 16px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .rhythm-head {
       display: flex;
       justify-content: space-between;
-      align-items: center;
-      gap: 20px;
+      align-items: baseline;
+      gap: 16px;
     }
 
-    .footer-left {
-      font-size: 24px;
+    .rhythm-caption {
+      font-size: var(--text-caption);
+      font-weight: 500;
       line-height: 1.35;
-      color: rgba(241, 245, 249, 0.92);
+      color: var(--ink-muted);
+      white-space: nowrap;
     }
 
-    .footer-brand {
-      text-align: right;
-      font-size: 22px;
-      line-height: 1.4;
-      color: rgba(203, 213, 225, 0.85);
+    .rhythm-chart {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .rhythm-bars {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 16px;
+      align-items: end;
+      height: 112px;
+    }
+
+    .r-col {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      height: 100%;
+    }
+
+    .r-bar {
+      width: 100%;
+      min-height: 12px;
+      border-radius: 6px 6px 2px 2px;
+      background-color: var(--bar-idle);
+    }
+
+    .r-bar.is-peak {
+      background-color: var(--accent);
+    }
+
+    .r-bar-free {
+      width: 100%;
+      height: 4px;
+      border-radius: 2px;
+      background-color: var(--line);
+    }
+
+    .rhythm-days {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 16px;
+      text-align: center;
+    }
+
+    .r-day {
+      font-size: var(--text-caption);
+      font-weight: 500;
+      line-height: 1.35;
+      color: var(--ink-muted);
+    }
+
+    .r-day.is-peak {
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .rhythm-dna {
+      font-size: var(--text-caption);
+      font-weight: 500;
+      line-height: 1.35;
+      color: var(--ink-muted);
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+
+    .sheet-footer {
+      padding-top: 24px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .footer-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 24px;
+    }
+
+    .footer-exam {
+      font-size: var(--text-body);
+      font-weight: 500;
+      line-height: 1.40;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .footer-social {
+      font-size: var(--text-body);
+      font-weight: 500;
+      line-height: 1.40;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .footer-credit {
+      font-size: var(--text-caption);
+      font-weight: 500;
+      line-height: 1.35;
+      color: var(--ink-muted);
       white-space: nowrap;
     }
   </style>
 </head>
 
 <body class="theme-{{ user_theme or 'standard' }}">
-  <div class="top-bar">
-    <div class="brand-tag">VOENMEH WRAPPED {{ stats.year_label }}</div>
-    <div class="group-pill">{{ stats.group }}</div>
-  </div>
-
-  <section class="hero-card">
-    <div class="archetype-pill">{{ stats.persona_emoji }} {{ stats.persona_title }}</div>
-    <div class="hero-number">{{ stats.total_lessons }}</div>
-    <div class="hero-subtitle">учебных пар за семестр (~{{ stats.total_hours }} часов)</div>
-    <div class="hero-meta">В среднем {{ stats.avg_per_week }} пар в неделю · БГТУ «ВОЕНМЕХ»</div>
-  </section>
-
-  <section class="stats-grid">
-    <article class="stat-card">
-      <div class="stat-label">🏆 Главный предмет</div>
-      <div class="stat-value">{{ stats.top_subject }}</div>
-      <div class="stat-foot">~{{ stats.top_subject_count }} пар за семестр</div>
-    </article>
-
-    <article class="stat-card">
-      <div class="stat-label">👨‍🏫 Топ преподаватель</div>
-      <div class="stat-value">{{ stats.top_teacher }}</div>
-      <div class="stat-foot">Чаще других в твоём расписании</div>
-    </article>
-
-    <article class="stat-card">
-      <div class="stat-label">📍 Любимая аудитория</div>
-      <div class="stat-value">{{ stats.top_room }}</div>
-      <div class="stat-foot">{{ stats.main_building }}</div>
-    </article>
-
-    <article class="stat-card">
-      <div class="stat-label">🔥 Самый плотный день</div>
-      <div class="stat-value">{{ stats.busiest_day }}</div>
-      <div class="stat-foot">~{{ stats.busiest_day_count }} пар в среднем</div>
-    </article>
-  </section>
-
-  <footer class="footer-bar">
-    <div class="footer-left">
-      {% if stats.exams_total > 0 %}
-      🎓 Сессия: <strong>{{ stats.exams_passed }}/{{ stats.exams_total }}</strong> · {{ stats.next_exam_label }}
+  <section class="hero-stage">
+    <header class="stage-top">
+      <div class="group-code">{{ stats.group }}</div>
+      {% if user_theme == 'no_max' %}
+      <div class="stage-meta"><span class="nomax-strike">MAX</span>— только Telegram</div>
       {% else %}
-      📅 Твой семестр в цифрах
+      <div class="stage-meta">Осень {{ stats.year_label }}</div>
       {% endif %}
-      {% if stats.group_users_count > 0 %}
-      <br />👥 Группа {{ stats.group }}: <strong>{{ stats.group_users_count }}</strong> чел. в боте{% if stats.group_rank > 0 %} (#{{ stats.group_rank }}){% endif %}
-      {% endif %}
+    </header>
+
+    <div class="hero-block">
+      <h1 class="hero-archetype">{{ stats.persona_title }}</h1>
+      <div class="hero-stat">{{ stats.total_lessons }} {{ stats.total_lessons_word }}</div>
     </div>
-    <div class="footer-brand">
-      <strong>@bstu_timetable_bot</strong><br />
-      @voenmeh404
-    </div>
-  </footer>
+  </section>
+
+  <main class="sheet">
+    <section class="lead-band">
+      <p class="lead-copy">{{ stats.hero_summary }}</p>
+    </section>
+
+    <section class="pillars-grid">
+      {% for pillar in stats.poster_pillars %}
+      <div class="pillar">
+        <div class="field-label">{{ pillar.label }}</div>
+        <div class="pillar-value{% if pillar.accent %} is-accent{% endif %}">{{ pillar.value }}</div>
+        <div class="pillar-detail">{{ pillar.detail }}</div>
+      </div>
+      {% endfor %}
+    </section>
+
+    <section class="editorial-split">
+      <div class="anchors-stack">
+        <div class="anchor">
+          <div class="field-label">Главный предмет</div>
+          <div class="anchor-title">{{ stats.top_subject }}</div>
+          <div class="anchor-meta">{{ stats.top_subject_count }} {{ stats.top_subject_word }}, {{ stats.top_subject_hours }} ч</div>
+        </div>
+        <div class="anchor">
+          <div class="field-label">Главный преподаватель</div>
+          <div class="anchor-title">{{ stats.top_teacher }}</div>
+          <div class="anchor-meta">{{ stats.top_teacher_count }} {{ stats.top_teacher_word }} за семестр</div>
+        </div>
+      </div>
+
+      <aside class="rhythm-panel">
+        <div class="rhythm-head">
+          <div class="rhythm-caption">Ритм недели</div>
+          <div class="rhythm-caption">{{ stats.avg_per_week_ru }}</div>
+        </div>
+        <div class="rhythm-chart">
+          <div class="rhythm-bars">
+            {% for bar in stats.weekday_bars %}
+            <div class="r-col">
+              {% if bar.is_free %}
+              <div class="r-bar-free"></div>
+              {% else %}
+              <div class="r-bar{% if bar.is_peak %} is-peak{% endif %}" style="height: {{ bar.height_pct }}%;"></div>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+          <div class="rhythm-days">
+            {% for bar in stats.weekday_bars %}
+            <div class="r-day{% if bar.is_peak %} is-peak{% endif %}">{{ bar.day }}</div>
+            {% endfor %}
+          </div>
+        </div>
+        {% if stats.poster_dna_line %}
+        <div class="rhythm-dna">{{ stats.poster_dna_line }}</div>
+        {% endif %}
+      </aside>
+    </section>
+
+    <footer class="sheet-footer">
+      <div class="footer-row">
+        <div class="footer-exam">{{ stats.poster_exam_line }}</div>
+        <div class="footer-social">{{ stats.poster_social_line }}</div>
+      </div>
+      <div class="footer-row">
+        <div class="footer-credit">БГТУ «ВОЕНМЕХ» им. Д. Ф. Устинова</div>
+        <div class="footer-credit">@bstu_timetable_bot</div>
+      </div>
+    </footer>
+  </main>
 </body>
 
 </html>
