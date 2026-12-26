@@ -455,6 +455,12 @@
     "wrapped_generating_notice": "✨ 正在生成您的 Voenmeh Wrapped 2026 卡片，请稍候几秒！",
     "theme_no_max_name": "🚫 拒绝强制 (Anti-MAX)",
     "theme_no_max_desc": "自由选择通讯工具 · 无需强制注册",
+    "theme_spruce_velvet_name": "🌲 松影香槟",
+    "theme_spruce_velvet_desc": "深邃北欧松针、磨砂玻璃与暖香槟金",
+    "theme_mandarin_film_name": "🍊 胶片橘夜 35mm",
+    "theme_mandarin_film_desc": "圣彼得堡新年夜胶片窗景与暖琥珀光斑",
+    "theme_crystal_midnight_name": "🥂 午夜水晶 00:00",
+    "theme_crystal_midnight_desc": "浅色瓷白玻璃光泽、水晶折射与石榴红点缀",
     "vacation_no_lessons_today": "❄️ <b>寒假愉快！</b>\n{break_end} 前无课程，春季学期将于 {spring_start} 开始。",
     "btn_exams_card": "🖼 考试卡片"
 }

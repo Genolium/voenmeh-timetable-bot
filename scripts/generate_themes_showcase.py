@@ -317,6 +317,25 @@ def _build_showcase_html(
 </html>"""
 
 
+def _save_showcase_jpeg(tmp_png: Path, output_jpg: Path, max_width: int = 1800, max_bytes: int = 480 * 1024) -> None:
+    """Сохраняет JPEG-витрину с адаптивным качеством/шириной строго ниже лимита pre-commit (500 KB)."""
+    with Image.open(tmp_png) as raw:
+        img = raw.convert("RGB")
+        if img.width > max_width:
+            img = img.resize((max_width, int(img.height * max_width / img.width)), Image.Resampling.LANCZOS)
+        for scale in (1.0, 0.88):
+            candidate = (
+                img
+                if scale == 1.0
+                else img.resize((int(img.width * scale), int(img.height * scale)), Image.Resampling.LANCZOS)
+            )
+            for quality in (84, 78, 72, 66):
+                candidate.save(output_jpg, "JPEG", quality=quality, optimize=True, progressive=True)
+                if output_jpg.stat().st_size < max_bytes:
+                    return
+    raise RuntimeError(f"Showcase image {output_jpg.name} exceeds {max_bytes} bytes")
+
+
 async def build_all_showcases(renders_dir: Path, media_dir: Path) -> None:
     renders_dir.mkdir(parents=True, exist_ok=True)
     media_dir.mkdir(parents=True, exist_ok=True)
@@ -326,9 +345,10 @@ async def build_all_showcases(renders_dir: Path, media_dir: Path) -> None:
     labels: dict[str, str] = {}
 
     needed_even = set(FEATURED_META.keys())
+    public_themes = tuple(meta for meta in THEMES if not meta.is_secret)
 
-    # 1. Рендерим каждую тему 1 раз (плюс чётную неделю для spotlight-тем)
-    for meta in THEMES:
+    # 1. Рендерим каждую публичную тему 1 раз (плюс чётную неделю для spotlight-тем)
+    for meta in public_themes:
         out_png = renders_dir / f"{meta.id}_odd.png"
         ok = await generate_schedule_image(
             schedule_data=SAMPLE_SCHEDULE,
@@ -359,18 +379,20 @@ async def build_all_showcases(renders_dir: Path, media_dir: Path) -> None:
                 raise RuntimeError(f"Failed to render even theme {meta.id}")
             even_uris[meta.id] = f"data:image/png;base64,{base64.b64encode(even_png.read_bytes()).decode('ascii')}"
 
-    # 2. Собираем общую витрину + 5 пораздельных витрин
+    # 2. Собираем общую витрину + 5 пораздельных витрин (без секретных тем)
     jobs: list[tuple[str, str, str, tuple[ThemeMeta, ...], Path]] = [
         (
             "all",
             "Темы расписания",
-            f"{len(THEMES)} стилей · сначала новинки, затем по популярности",
-            get_themes_sorted(),
+            f"{len(public_themes)} стилей · сначала новинки, затем по популярности",
+            tuple(t for t in get_themes_sorted() if not t.is_secret),
             media_dir / "themes_showcase.jpg",
         )
     ]
     for cat in THEME_CATEGORIES:
-        cat_themes = get_themes_by_category(cat.id)
+        if cat.id not in CATEGORY_LAYOUTS:
+            continue
+        cat_themes = tuple(t for t in get_themes_by_category(cat.id) if not t.is_secret)
         cat_label = _strip_leading_emoji(i18n.get(cat.name_key, lang="ru"))
         subtitle = f"{len(cat_themes)} стилей · новинки и популярные · чётная и нечётная недели"
         jobs.append(
@@ -408,8 +430,7 @@ async def build_all_showcases(renders_dir: Path, media_dir: Path) -> None:
                     await page.screenshot(path=str(tmp_png), full_page=False)
                 finally:
                     await page.close()
-                with Image.open(tmp_png) as img:
-                    img.convert("RGB").save(output_jpg, "JPEG", quality=86, optimize=True, progressive=True)
+                _save_showcase_jpeg(tmp_png, output_jpg)
                 print(f"Saved {output_jpg.name} ({output_jpg.stat().st_size // 1024} KB)")
         finally:
             await browser.close()

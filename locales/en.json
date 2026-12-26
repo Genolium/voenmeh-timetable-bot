@@ -477,6 +477,12 @@
     "wrapped_generating_notice": "✨ Generating your Voenmeh Wrapped 2026 card — arriving in a few seconds!",
     "theme_no_max_name": "🚫 Anti-MAX",
     "theme_no_max_desc": "Freedom of choice · no forced messenger",
+    "theme_spruce_velvet_name": "🌲 Spruce & Champagne",
+    "theme_spruce_velvet_desc": "Dark Scandinavian pine, frosted glass and warm champagne gold",
+    "theme_mandarin_film_name": "🍊 Mandarin 35mm",
+    "theme_mandarin_film_desc": "Cozy 35mm New Year's Eve window in St. Petersburg and warm bokeh",
+    "theme_crystal_midnight_name": "🥂 Crystal 00:00",
+    "theme_crystal_midnight_desc": "Bright porcelain light theme with cut-crystal caustics and garnet",
     "vacation_no_lessons_today": "❄️ <b>Winter break!</b>\nNo classes until {break_end}. Spring semester starts on {spring_start}.",
     "btn_exams_card": "🖼 Exam card"
 }

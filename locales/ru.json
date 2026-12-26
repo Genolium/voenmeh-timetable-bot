@@ -477,6 +477,12 @@
     "wrapped_generating_notice": "✨ Генерирую Voenmeh Wrapped 2026 — пришлю карточку через пару секунд!",
     "theme_no_max_name": "🚫 Анти-МАКС",
     "theme_no_max_desc": "Свободный выбор мессенджера · без смены пароля от Moodle",
+    "theme_spruce_velvet_name": "🌲 Хвоя и шампань",
+    "theme_spruce_velvet_desc": "Тёмная скандинавская хвоя, матовое стекло и тёплое золото",
+    "theme_mandarin_film_name": "🍊 Мандарин 35мм",
+    "theme_mandarin_film_desc": "Плёночный предновогодний вечер в Петербурге и тёплое боке",
+    "theme_crystal_midnight_name": "🥂 Хрусталь 00:00",
+    "theme_crystal_midnight_desc": "Светлый фарфор, блики гранёного хрусталя и гранатовый акцент",
     "vacation_no_lessons_today": "❄️ <b>Зимние каникулы!</b>\nЗанятий нет — отдыхайте до {break_end}. Весенний семестр начнётся {spring_start}.",
     "btn_exams_card": "🖼 Карточка экзаменов"
 }
