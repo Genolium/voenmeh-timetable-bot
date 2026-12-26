@@ -68,7 +68,7 @@ class TimetableManager:
                 print("Предупреждение: не удалось разобрать дату начала семестра.")
 
     @classmethod
-    async def create(cls, redis_client: Redis) -> "TimetableManager | None":
+    async def create(cls, redis_client: Redis, *, update_fallback: bool = True) -> "TimetableManager | None":
         """
         Асинхронный конструктор. Единственный правильный способ создать экземпляр.
         Загружает данные из кэша Redis или с сервера.
@@ -87,13 +87,14 @@ class TimetableManager:
                     data = temp_instance._decompress_data(cached_data)
 
                     # Обновляем fallback файл актуальными данными из кэша
-                    try:
-                        from core.parser import save_fallback_schedule
+                    if update_fallback:
+                        try:
+                            from core.parser import save_fallback_schedule
 
-                        save_fallback_schedule(data)
-                        print("Fallback schedule updated with cached data")
-                    except Exception as e:
-                        print(f"Warning: Failed to update fallback schedule: {e}")
+                            save_fallback_schedule(data)
+                            print("Fallback schedule updated with cached data")
+                        except Exception as e:
+                            print(f"Warning: Failed to update fallback schedule: {e}")
 
                     return cls(data, redis_client)
                 except Exception as e:

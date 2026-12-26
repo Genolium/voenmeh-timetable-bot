@@ -3,6 +3,7 @@ import atexit
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional, cast
 
@@ -770,6 +771,83 @@ async def _deliver_exam_photo(
         raise
 
 
+_worker_tm_cache: tuple[float, Any] | None = None
+_worker_tm_lock: asyncio.Lock | None = None
+_worker_tm_lock_loop: asyncio.AbstractEventLoop | None = None
+_WORKER_TM_TTL_SEC: float = 300.0
+_BROADCAST_DEDUP_TTL_SEC: int = 86400
+
+
+def _get_worker_tm_lock() -> asyncio.Lock:
+    """Возвращает asyncio.Lock для кэша TimetableManager в текущем event loop."""
+    global _worker_tm_lock, _worker_tm_lock_loop
+    loop = asyncio.get_running_loop()
+    if _worker_tm_lock is None or _worker_tm_lock_loop is not loop:
+        _worker_tm_lock = asyncio.Lock()
+        _worker_tm_lock_loop = loop
+    return _worker_tm_lock
+
+
+def _reset_worker_timetable_cache() -> None:
+    """Сбрасывает процессный кэш TimetableManager воркера."""
+    global _worker_tm_cache
+    _worker_tm_cache = None
+
+
+async def _get_worker_timetable_manager(redis_client: Any) -> Any:
+    """Возвращает кэшированный TimetableManager (TTL 5 мин) с single-flight блокировкой."""
+    global _worker_tm_cache
+    from core.manager import TimetableManager
+
+    now = time.monotonic()
+    cached = _worker_tm_cache
+    if cached is not None and (now - cached[0]) < _WORKER_TM_TTL_SEC:
+        return cached[1]
+
+    async with _get_worker_tm_lock():
+        now = time.monotonic()
+        cached = _worker_tm_cache
+        if cached is not None and (now - cached[0]) < _WORKER_TM_TTL_SEC:
+            return cached[1]
+        tm = await TimetableManager.create(redis_client, update_fallback=False)
+        if tm is not None:
+            _worker_tm_cache = (time.monotonic(), tm)
+        return tm
+
+
+def _broadcast_dedup_key(broadcast_id: str, user_id: int) -> str:
+    from core.image_cache_manager import sanitize_cache_key
+
+    return f"broadcast:dedup:{sanitize_cache_key(broadcast_id.replace(':', '_'))}:{user_id}"
+
+
+async def _claim_broadcast_dedup(redis_client: Any, broadcast_id: str | None, user_id: int) -> bool:
+    """Атомарно резервирует отправку (SET NX EX). Возвращает False, если задача уже обрабатывалась."""
+    if not broadcast_id:
+        return True
+    key = _broadcast_dedup_key(broadcast_id, user_id)
+    try:
+        claimed = await redis_client.set(key, "1", nx=True, ex=_BROADCAST_DEDUP_TTL_SEC)
+    except Exception as exc:
+        log.warning("Broadcast dedup claim failed for %s (%s): %s", user_id, broadcast_id, exc)
+        return True
+    if not claimed:
+        log.info("[BROADCAST_DEDUP_SKIP] Duplicate broadcast %s skipped for user %s", broadcast_id, user_id)
+        return False
+    return True
+
+
+async def _release_broadcast_dedup(redis_client: Any, broadcast_id: str | None, user_id: int) -> None:
+    """Снимает бронь при ретраябельной ошибке до доставки, чтобы Dramatiq смог повторить задачу."""
+    if not broadcast_id:
+        return
+    key = _broadcast_dedup_key(broadcast_id, user_id)
+    try:
+        await redis_client.delete(key)
+    except Exception as exc:
+        log.warning("Broadcast dedup release failed for %s (%s): %s", user_id, broadcast_id, exc)
+
+
 async def _send_exam_card(
     user_id: int,
     group: str,
@@ -777,6 +855,7 @@ async def _send_exam_card(
     lang: str = "ru",
     for_broadcast: bool = True,
     reply_markup_json: str | None = None,
+    broadcast_id: str | None = None,
 ) -> None:
     """Отправляет персональную карточку экзаменов в теме пользователя (с Redis кэшем file_id)."""
     import html as html_lib
@@ -790,83 +869,89 @@ async def _send_exam_card(
 
     r = get_redis_client(decode_responses=True)
     try:
-        exam_data = await load_exam_schedule(r)
-        group_up = str(group or "").strip().upper()
-        entry = ((exam_data or {}).get("groups") or {}).get(group_up)
-        if not entry or not entry.get("exams"):
-            log.info(f"No exams found for group {group_up}, skipping exam card for {user_id}")
+        if not await _claim_broadcast_dedup(r, broadcast_id, user_id):
             return
-
-        safe_lang = lang if lang in ("ru", "en", "zh") else "ru"
-        safe_theme = get_theme_meta(user_theme).id
-        caption = format_group_exam_schedule(group_up, entry, lang=safe_lang, for_broadcast=for_broadcast)
-
-        markup: InlineKeyboardMarkup | None = None
-        if reply_markup_json:
-            markup = InlineKeyboardMarkup.model_validate_json(reply_markup_json)
-        elif is_shareable_group(group_up):
-            markup = InlineKeyboardMarkup(
-                inline_keyboard=[
-                    [
-                        InlineKeyboardButton(
-                            text=i18n.get("btn_share_group", lang=safe_lang),
-                            url=build_exam_share_url(group_up, lang=safe_lang),
-                        )
-                    ]
-                ]
-            )
-        markup_dump = markup.model_dump_json() if markup else None
-
-        plain_len = len(html_lib.unescape(re.sub(r"<[^>]+>", "", caption)))
-        photo_caption = caption if plain_len <= 1024 else None
-        followup_text = "" if photo_caption else caption
-
-        photo_kwargs: Dict[str, Any] = {}
-        if photo_caption:
-            photo_kwargs["caption"] = photo_caption
-            photo_kwargs["parse_mode"] = "HTML"
-        if markup and not followup_text:
-            photo_kwargs["reply_markup"] = markup
-
-        exams_hash = compute_exams_hash(entry)
-        cache_key = f"EXAMS_{sanitize_group_key(group_up)}_{safe_theme}_{safe_lang}_{exams_hash}"
-        file_id_key = f"exam_card_file_id:{cache_key}"
-
-        bot = await get_worker_bot()
         try:
-            cached_file_id = await r.get(file_id_key)
-        except Exception:
-            cached_file_id = None
-
-        if cached_file_id:
-            status, _ = await _deliver_exam_photo(bot, user_id, str(cached_file_id), photo_kwargs, followup_text, markup)
-            if status in {"ok", "blocked", "timeout"}:
+            exam_data = await load_exam_schedule(r)
+            group_up = str(group or "").strip().upper()
+            entry = ((exam_data or {}).get("groups") or {}).get(group_up)
+            if not entry or not entry.get("exams"):
+                log.info(f"No exams found for group {group_up}, skipping exam card for {user_id}")
                 return
+
+            safe_lang = lang if lang in ("ru", "en", "zh") else "ru"
+            safe_theme = get_theme_meta(user_theme).id
+            caption = format_group_exam_schedule(group_up, entry, lang=safe_lang, for_broadcast=for_broadcast)
+
+            markup: InlineKeyboardMarkup | None = None
+            if reply_markup_json:
+                markup = InlineKeyboardMarkup.model_validate_json(reply_markup_json)
+            elif is_shareable_group(group_up):
+                markup = InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [
+                            InlineKeyboardButton(
+                                text=i18n.get("btn_share_group", lang=safe_lang),
+                                url=build_exam_share_url(group_up, lang=safe_lang),
+                            )
+                        ]
+                    ]
+                )
+            markup_dump = markup.model_dump_json() if markup else None
+
+            plain_len = len(html_lib.unescape(re.sub(r"<[^>]+>", "", caption)))
+            photo_caption = caption if plain_len <= 1024 else None
+            followup_text = "" if photo_caption else caption
+
+            photo_kwargs: Dict[str, Any] = {}
+            if photo_caption:
+                photo_kwargs["caption"] = photo_caption
+                photo_kwargs["parse_mode"] = "HTML"
+            if markup and not followup_text:
+                photo_kwargs["reply_markup"] = markup
+
+            exams_hash = compute_exams_hash(entry)
+            cache_key = f"EXAMS_{sanitize_group_key(group_up)}_{safe_theme}_{safe_lang}_{exams_hash}"
+            file_id_key = f"exam_card_file_id:{cache_key}"
+
+            bot = await get_worker_bot()
             try:
-                await r.delete(file_id_key)
+                cached_file_id = await r.get(file_id_key)
             except Exception:
-                pass
+                cached_file_id = None
 
-        try:
-            send_path = await _ensure_exam_card_file(group_up, entry, safe_theme, safe_lang, cache_key)
-        except Exception as exc:
-            log.warning(f"Exam card generation error for {group_up}: {exc}")
-            send_path = None
-
-        if send_path is None:
-            await _send_message(user_id, caption, reply_markup_json=markup_dump)
-            return
-
-        status, msg = await _deliver_exam_photo(bot, user_id, FSInputFile(send_path), photo_kwargs, followup_text, markup)
-        if status == "bad_request":
-            raise msg
-        if status == "ok":
-            photos = getattr(msg, "photo", None) or []
-            if photos:
+            if cached_file_id:
+                status, _ = await _deliver_exam_photo(bot, user_id, str(cached_file_id), photo_kwargs, followup_text, markup)
+                if status in {"ok", "blocked", "timeout"}:
+                    return
                 try:
-                    await r.set(file_id_key, photos[-1].file_id, ex=14 * 86400)
+                    await r.delete(file_id_key)
                 except Exception:
                     pass
+
+            try:
+                send_path = await _ensure_exam_card_file(group_up, entry, safe_theme, safe_lang, cache_key)
+            except Exception as exc:
+                log.warning(f"Exam card generation error for {group_up}: {exc}")
+                send_path = None
+
+            if send_path is None:
+                await _send_message(user_id, caption, reply_markup_json=markup_dump)
+                return
+
+            status, msg = await _deliver_exam_photo(bot, user_id, FSInputFile(send_path), photo_kwargs, followup_text, markup)
+            if status == "bad_request":
+                raise msg
+            if status == "ok":
+                photos = getattr(msg, "photo", None) or []
+                if photos:
+                    try:
+                        await r.set(file_id_key, photos[-1].file_id, ex=14 * 86400)
+                    except Exception:
+                        pass
+        except Exception:
+            await _release_broadcast_dedup(r, broadcast_id, user_id)
+            raise
     finally:
         try:
             aclose = getattr(r, "aclose", None)
@@ -884,6 +969,7 @@ def send_exam_card_task(
     lang: str = "ru",
     for_broadcast: bool = True,
     reply_markup_json: str | None = None,
+    broadcast_id: str | None = None,
 ) -> None:
     run_async(
         _send_exam_card(
@@ -893,6 +979,7 @@ def send_exam_card_task(
             lang=lang,
             for_broadcast=for_broadcast,
             reply_markup_json=reply_markup_json,
+            broadcast_id=broadcast_id,
         )
     )
 
@@ -944,107 +1031,113 @@ async def _send_wrapped_card(
     passed_exams_count: int = 0,
     days_in_bot: int = 0,
     theme_share_pct: float = 0.0,
+    broadcast_id: str | None = None,
 ) -> None:
     """Отправляет карточку Voenmeh Wrapped в теме пользователя (с кэшем file_id)."""
     from core.bot_identity import build_wrapped_share_url
     from core.exam_schedule import load_exam_schedule
     from core.i18n import i18n
     from core.image_cache_manager import sanitize_group_key
-    from core.manager import TimetableManager
     from core.themes import get_theme_meta
     from core.wrapped import compute_wrapped_hash, compute_wrapped_stats, format_wrapped_caption
 
     r = get_redis_client(decode_responses=False)
     try:
-        tm = await TimetableManager.create(r)
-        group_up = str(group or "").strip().upper()
-        group_schedule = (tm._schedules or {}).get(group_up) if tm else None
-        if not group_schedule:
-            log.info(f"No schedule found for wrapped {group_up}, skipping for {user_id}")
+        if not await _claim_broadcast_dedup(r, broadcast_id, user_id):
             return
-
-        exam_data = await load_exam_schedule(r)
-        exam_entry = ((exam_data or {}).get("groups") or {}).get(group_up)
-        stats = compute_wrapped_stats(
-            group_up,
-            group_schedule,
-            exam_entry,
-            all_schedules=tm._schedules if tm else None,
-            group_users_count=group_users_count,
-            group_rank=group_rank,
-            passed_exams_count=passed_exams_count,
-        )
-        safe_lang = lang if lang in ("ru", "en", "zh") else "ru"
-        theme_meta = get_theme_meta(user_theme)
-        safe_theme = theme_meta.id
-        theme_label = i18n.get(theme_meta.name_key, lang=safe_lang)
-        caption = format_wrapped_caption(
-            stats,
-            lang=safe_lang,
-            days_in_bot=days_in_bot,
-            theme_name=theme_label,
-            theme_share_pct=theme_share_pct,
-        )
-        w_hash = compute_wrapped_hash(stats)
-
-        markup = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [
-                    InlineKeyboardButton(
-                        text=i18n.get("btn_share_wrapped", lang=safe_lang),
-                        url=build_wrapped_share_url(group_up, lang=safe_lang),
-                    ),
-                    InlineKeyboardButton(
-                        text=i18n.get("btn_inline_share", lang=safe_lang),
-                        switch_inline_query=group_up,
-                    ),
-                ]
-            ]
-        )
-        photo_kwargs: Dict[str, Any] = {
-            "caption": caption,
-            "parse_mode": "HTML",
-            "reply_markup": markup,
-        }
-        cache_key = f"WRAPPED_{sanitize_group_key(group_up)}_{safe_theme}_{safe_lang}_{w_hash}"
-        file_id_key = f"wrapped:file_id:v2:{cache_key}"
-
-        bot = await get_worker_bot()
         try:
-            cached_file_id = await r.get(file_id_key)
-        except Exception:
-            cached_file_id = None
-
-        if cached_file_id:
-            cached_fid = cached_file_id.decode("utf-8") if isinstance(cached_file_id, bytes) else str(cached_file_id)
-            status, _ = await _deliver_exam_photo(bot, user_id, cached_fid, photo_kwargs, "", markup)
-            if status in {"ok", "blocked", "timeout"}:
+            tm = await _get_worker_timetable_manager(r)
+            group_up = str(group or "").strip().upper()
+            group_schedule = (tm._schedules or {}).get(group_up) if tm else None
+            if not group_schedule:
+                log.info(f"No schedule found for wrapped {group_up}, skipping for {user_id}")
                 return
+
+            exam_data = await load_exam_schedule(r)
+            exam_entry = ((exam_data or {}).get("groups") or {}).get(group_up)
+            stats = compute_wrapped_stats(
+                group_up,
+                group_schedule,
+                exam_entry,
+                all_schedules=tm._schedules if tm else None,
+                group_users_count=group_users_count,
+                group_rank=group_rank,
+                passed_exams_count=passed_exams_count,
+            )
+            safe_lang = lang if lang in ("ru", "en", "zh") else "ru"
+            theme_meta = get_theme_meta(user_theme)
+            safe_theme = theme_meta.id
+            theme_label = i18n.get(theme_meta.name_key, lang=safe_lang)
+            caption = format_wrapped_caption(
+                stats,
+                lang=safe_lang,
+                days_in_bot=days_in_bot,
+                theme_name=theme_label,
+                theme_share_pct=theme_share_pct,
+            )
+            w_hash = compute_wrapped_hash(stats)
+
+            markup = InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text=i18n.get("btn_share_wrapped", lang=safe_lang),
+                            url=build_wrapped_share_url(group_up, lang=safe_lang),
+                        ),
+                        InlineKeyboardButton(
+                            text=i18n.get("btn_inline_share", lang=safe_lang),
+                            switch_inline_query=group_up,
+                        ),
+                    ]
+                ]
+            )
+            photo_kwargs: Dict[str, Any] = {
+                "caption": caption,
+                "parse_mode": "HTML",
+                "reply_markup": markup,
+            }
+            cache_key = f"WRAPPED_{sanitize_group_key(group_up)}_{safe_theme}_{safe_lang}_{w_hash}"
+            file_id_key = f"wrapped:file_id:v2:{cache_key}"
+
+            bot = await get_worker_bot()
             try:
-                await r.delete(file_id_key)
+                cached_file_id = await r.get(file_id_key)
             except Exception:
-                pass
+                cached_file_id = None
 
-        try:
-            send_path = await _ensure_wrapped_card_file(group_up, stats, safe_theme, safe_lang, cache_key)
-        except Exception as exc:
-            log.warning(f"Wrapped card generation error for {group_up}: {exc}")
-            send_path = None
-
-        if send_path is None:
-            await _send_message(user_id, caption, reply_markup_json=markup.model_dump_json())
-            return
-
-        status, msg = await _deliver_exam_photo(bot, user_id, FSInputFile(send_path), photo_kwargs, "", markup)
-        if status == "bad_request":
-            raise msg
-        if status == "ok":
-            photos = getattr(msg, "photo", None) or []
-            if photos:
+            if cached_file_id:
+                cached_fid = cached_file_id.decode("utf-8") if isinstance(cached_file_id, bytes) else str(cached_file_id)
+                status, _ = await _deliver_exam_photo(bot, user_id, cached_fid, photo_kwargs, "", markup)
+                if status in {"ok", "blocked", "timeout"}:
+                    return
                 try:
-                    await r.set(file_id_key, photos[-1].file_id, ex=14 * 86400)
+                    await r.delete(file_id_key)
                 except Exception:
                     pass
+
+            try:
+                send_path = await _ensure_wrapped_card_file(group_up, stats, safe_theme, safe_lang, cache_key)
+            except Exception as exc:
+                log.warning(f"Wrapped card generation error for {group_up}: {exc}")
+                send_path = None
+
+            if send_path is None:
+                await _send_message(user_id, caption, reply_markup_json=markup.model_dump_json())
+                return
+
+            status, msg = await _deliver_exam_photo(bot, user_id, FSInputFile(send_path), photo_kwargs, "", markup)
+            if status == "bad_request":
+                raise msg
+            if status == "ok":
+                photos = getattr(msg, "photo", None) or []
+                if photos:
+                    try:
+                        await r.set(file_id_key, photos[-1].file_id, ex=14 * 86400)
+                    except Exception:
+                        pass
+        except Exception:
+            await _release_broadcast_dedup(r, broadcast_id, user_id)
+            raise
     finally:
         try:
             aclose = getattr(r, "aclose", None)
@@ -1065,6 +1158,7 @@ def send_wrapped_card_task(
     passed_exams_count: int = 0,
     days_in_bot: int = 0,
     theme_share_pct: float = 0.0,
+    broadcast_id: str | None = None,
 ) -> None:
     run_async(
         _send_wrapped_card(
@@ -1077,6 +1171,7 @@ def send_wrapped_card_task(
             passed_exams_count=passed_exams_count,
             days_in_bot=days_in_bot,
             theme_share_pct=theme_share_pct,
+            broadcast_id=broadcast_id,
         )
     )
 

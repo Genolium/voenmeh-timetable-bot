@@ -657,6 +657,7 @@ class TestWave3TasksDialogsAndAdmin:
                 assert p1 is not None and p1 == p2 and mock_gen.await_count == 1
 
         # _send_wrapped_card: no schedule
+        tasks_mod._reset_worker_timetable_cache()
         redis_mock = AsyncMock()
         redis_mock.aclose = AsyncMock(side_effect=RuntimeError("close err"))
         with (
@@ -832,6 +833,9 @@ class TestWave3TasksDialogsAndAdmin:
             await asyncio.sleep(0.05)
             assert mock_task.send.call_count == 51
             assert mock_task.send.call_args_list[0].args == (1, "О735Б", "dark", "ru", 51, 1, 0, 42, 100.0)
+            bid = mock_task.send.call_args_list[0].kwargs["broadcast_id"]
+            assert bid.startswith("wrapped:")
+            assert all(c.kwargs["broadcast_id"] == bid for c in mock_task.send.call_args_list)
             bot.send_message.assert_awaited()
 
         with patch("bot.dialogs.admin_menu.send_wrapped_card_task") as mock_task:
