@@ -31,6 +31,11 @@ set -a
 . "./$ENV_FILE"
 set +a
 
+if [ -n "${DRAMATIQ_THREADS:-}" ] && [ "${DRAMATIQ_THREADS}" -gt 16 ] 2>/dev/null; then
+    printf '\033[0;33m[WARN]\033[0m DRAMATIQ_THREADS=%s высоковат (prefetch=%s); рекомендуем 4–8, чтобы избежать OOM и RabbitMQ consumer_timeout.\n' \
+        "$DRAMATIQ_THREADS" "$((DRAMATIQ_THREADS * 2))" >&2
+fi
+
 DEPLOY_GIT_PULL="${DEPLOY_GIT_PULL:-0}"
 DEPLOY_GIT_REF="${DEPLOY_GIT_REF:-}"
 

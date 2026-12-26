@@ -69,8 +69,14 @@ def test_get_all_theme_ids():
     assert "vice" in ids
     assert "winter" in ids
     assert "ghost" in ids
+    assert "spruce_velvet" in ids
+    assert "mandarin_film" in ids
+    assert "crystal_midnight" in ids
     assert get_theme_meta("vice").bg_image_key == "vice"
     assert get_theme_meta("ghost").bg_image_key == "ghost"
+    assert get_theme_meta("spruce_velvet").bg_image_key == "spruce_velvet"
+    assert get_theme_meta("mandarin_film").bg_image_key == "mandarin_film"
+    assert get_theme_meta("crystal_midnight").bg_image_key == "crystal_midnight"
     assert len(ids) == len(set(ids))
 
 
@@ -82,12 +88,15 @@ def test_theme_categories_and_sorting():
     assert normalize_theme_category(123) == DEFAULT_THEME_CATEGORY  # type: ignore[arg-type]
 
     new_themes = get_themes_by_category("new")
-    assert len(new_themes) == 11
+    assert len(new_themes) == 14
     assert all(t.is_new for t in new_themes)
 
     art_themes = get_themes_by_category("art")
-    assert [t.id for t in art_themes][:4] == ["winter", "dune", "sakura", "cherry"]
-    assert [t.id for t in art_themes][4:] == ["vice", "rain"]
+    assert [t.id for t in art_themes][:5] == ["spruce_velvet", "winter", "dune", "sakura", "cherry"]
+    assert [t.id for t in art_themes][5:] == ["vice", "rain"]
+
+    assert get_themes_by_category("cozy")[0].id == "mandarin_film"
+    assert get_themes_by_category("base")[0].id == "crystal_midnight"
 
     # Every theme in non-virtual categories must cover all themes exactly once
     non_new_ids = [t.id for cat in THEME_CATEGORIES if cat.id != "new" for t in get_themes_by_category(cat.id)]
@@ -96,8 +105,8 @@ def test_theme_categories_and_sorting():
 
     all_sorted = get_themes_sorted()
     assert len(all_sorted) == len(get_all_theme_ids())
-    assert all(t.is_new for t in all_sorted[:11])
-    assert all_sorted[11].id == "standard"
+    assert all(t.is_new for t in all_sorted[:14])
+    assert all_sorted[14].id == "standard"
 
 
 def test_get_theme_showcase_path(monkeypatch, tmp_path):

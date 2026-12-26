@@ -279,6 +279,33 @@ THEMES: tuple[ThemeMeta, ...] = (
         category="tech",
         is_new=True,
     ),
+    ThemeMeta(
+        id="spruce_velvet",
+        name_key="theme_spruce_velvet_name",
+        desc_key="theme_spruce_velvet_desc",
+        is_procedural=False,
+        bg_image_key="spruce_velvet",
+        category="art",
+        is_new=True,
+    ),
+    ThemeMeta(
+        id="mandarin_film",
+        name_key="theme_mandarin_film_name",
+        desc_key="theme_mandarin_film_desc",
+        is_procedural=False,
+        bg_image_key="mandarin_film",
+        category="cozy",
+        is_new=True,
+    ),
+    ThemeMeta(
+        id="crystal_midnight",
+        name_key="theme_crystal_midnight_name",
+        desc_key="theme_crystal_midnight_desc",
+        is_procedural=False,
+        bg_image_key="crystal_midnight",
+        category="base",
+        is_new=True,
+    ),
     # --- Секретная коллекция Исследователей (3 процедурные темы) ---
     ThemeMeta(
         id="voenmeh_gold",
@@ -329,6 +356,9 @@ THEME_OF_WEEK_ROTATION: tuple[str, ...] = (
 # далее существующие темы по убыванию реального использования.
 THEME_POPULARITY_ORDER: tuple[str, ...] = (
     # Новинки (приоритет витрины)
+    "spruce_velvet",
+    "mandarin_film",
+    "crystal_midnight",
     "no_max",
     "winter",
     "dune",
