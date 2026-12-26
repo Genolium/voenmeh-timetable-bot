@@ -5,6 +5,7 @@ import os
 import random
 import re
 import tempfile
+import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -1614,13 +1615,14 @@ async def on_exam_confirm_send(callback: CallbackQuery, button: Button, manager:
 
     bot = cast(Bot, manager.middleware_data.get("bot"))
     admin_id = callback.from_user.id
+    broadcast_id = f"exams:{uuid.uuid4().hex[:12]}"
     track_event(
         manager.middleware_data,
         admin_id,
         "domain",
         "broadcast",
         "broadcast_started",
-        {"target": "exams", "kind": "exam_card", "recipients": len(recipients)},
+        {"target": "exams", "kind": "exam_card", "recipients": len(recipients), "broadcast_id": broadcast_id},
     )
     await callback.answer("🚀 Персональная рассылка карточек экзаменов запущена...")
 
@@ -1637,7 +1639,7 @@ async def on_exam_confirm_send(callback: CallbackQuery, button: Button, manager:
                             "url": build_exam_share_url(grp_up, lang=lang),
                         }
                     )
-                send_exam_card_task.send(uid, grp_up, theme, lang, True, markup_cache[markup_key])
+                send_exam_card_task.send(uid, grp_up, theme, lang, True, markup_cache[markup_key], broadcast_id=broadcast_id)
                 TASKS_SENT_TO_QUEUE.labels(actor_name="send_exam_card_task").inc()
                 sent_count += 1
                 if sent_count % 50 == 0:
@@ -1828,13 +1830,14 @@ async def on_wrapped_confirm_send(callback: CallbackQuery, button: Button, manag
     days_map = raw_days if isinstance(raw_days, dict) else {}
     bot = cast(Bot, manager.middleware_data.get("bot"))
     admin_id = callback.from_user.id
+    broadcast_id = f"wrapped:{uuid.uuid4().hex[:12]}"
     track_event(
         manager.middleware_data,
         admin_id,
         "domain",
         "broadcast",
         "broadcast_started",
-        {"target": "wrapped_2026", "recipients": total_recipients},
+        {"target": "wrapped_2026", "recipients": total_recipients, "broadcast_id": broadcast_id},
     )
     await callback.answer("🚀 Рассылка Voenmeh Wrapped 2026 запущена...")
 
@@ -1855,6 +1858,7 @@ async def on_wrapped_confirm_send(callback: CallbackQuery, button: Button, manag
                     0,
                     int(days_map.get(uid, 0)),
                     theme_pct,
+                    broadcast_id=broadcast_id,
                 )
                 TASKS_SENT_TO_QUEUE.labels(actor_name="send_wrapped_card_task").inc()
                 sent_count += 1
