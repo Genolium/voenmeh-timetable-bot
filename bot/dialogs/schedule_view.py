@@ -1471,10 +1471,12 @@ async def get_referral_hub_data(dialog_manager: DialogManager, **kwargs: Any) ->
         rank_lines = "<i>Рейтинг собирается...</i>"
     group_pos = f"\n👥 Ваша группа <b>{html.escape(group)}</b>: <b>{group_cnt}</b> чел. (#{group_rank})\n" if group_cnt else ""
 
+    from core.themes import PUBLIC_THEMES_COUNT
+
     text = (
         "🎁 <b>Бонусы за друзей и Битва групп</b>\n\n"
         f"Приглашено друзей: <b>{count} / 3</b>\n"
-        f"{themes_ok} <b>1 друг</b> — все 27 тем оформления без подписки\n"
+        f"{themes_ok} <b>1 друг</b> — все {PUBLIC_THEMES_COUNT} тем оформления без подписки\n"
         f"{gost_ok} <b>3 друга</b> — +1 бесплатная лаба по ГОСТ в @auditorium_404_bot\n"
         f"{group_pos}\n"
         f"🏆 <b>Битва групп ВОЕНМЕХа (Топ-10):</b>\n{rank_lines}"

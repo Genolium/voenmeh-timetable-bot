@@ -650,3 +650,5 @@ def test_format_minutes_delta_and_room_badge_variants():
     assert _format_room_badge("кабинет не указан", "ru") == ""
     assert _format_room_badge("дистант", "ru") == " (дистант)"
     assert _format_room_badge("online", "en") == " (online)"
+    assert _format_room_badge("КАБ.10", "ru") == " (КАБ.10)"
+    assert _format_room_badge("322*", "ru") == " (ауд. 322*)"

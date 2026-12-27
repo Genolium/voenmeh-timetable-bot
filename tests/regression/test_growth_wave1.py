@@ -445,6 +445,15 @@ class TestSocialProofVibesAndUxImprovements:
         assert "15 d." in build_morning_vibe(d, exam_data=ex_data, group="О735Б", lang="en")
         assert "15 天" in build_morning_vibe(d, exam_data=ex_data, group="О735Б", lang="zh")
 
+        assert "завтра" in build_morning_vibe(date(2026, 12, 28), exam_data=ex_data, group="О735Б", lang="ru")
+        assert "tomorrow" in build_morning_vibe(date(2026, 12, 28), exam_data=ex_data, group="О735Б", lang="en")
+        assert "明天" in build_morning_vibe(date(2026, 12, 28), exam_data=ex_data, group="О735Б", lang="zh")
+
+        assert "сегодня" in build_morning_vibe(date(2026, 12, 29), exam_data=ex_data, group="О735Б", lang="ru")
+        assert "0 дн." not in build_morning_vibe(date(2026, 12, 29), exam_data=ex_data, group="О735Б", lang="ru")
+        assert "today" in build_morning_vibe(date(2026, 12, 29), exam_data=ex_data, group="О735Б", lang="en")
+        assert "今天" in build_morning_vibe(date(2026, 12, 29), exam_data=ex_data, group="О735Б", lang="zh")
+
         # Scheduler morning_summary_broadcast safely handles dict and raising get_exam_schedule
         udm = AsyncMock()
         udm.get_users_for_morning_summary = AsyncMock(return_value=[(1, "О735Б", "ru", "student")])

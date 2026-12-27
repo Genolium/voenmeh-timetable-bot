@@ -338,7 +338,7 @@ async def fetch_and_parse_from_voenmeh_su(session: aiohttp.ClientSession | None 
                     second_year_match = re.search(r"\d{4}\s*/\s*(\d{4})", period_str)
                     start_year = int(second_year_match.group(1)) if second_year_match else first_year
                     start_month = 2
-                    start_day = 9
+                    start_day = 8
                 else:
                     start_year = first_year
                     start_month = 9

@@ -10,7 +10,13 @@ from rapidfuzz import fuzz, process
 from redis.asyncio.client import Redis
 
 from core.config import CACHE_LIFETIME, DAY_MAP, MOSCOW_TZ, REDIS_SCHEDULE_CACHE_KEY
-from core.exam_schedule import get_teacher_exams_for_date, is_date_in_session_period, load_exam_schedule
+from core.exam_schedule import (
+    get_classroom_exams_for_date,
+    get_group_last_exam_date,
+    get_teacher_exams_for_date,
+    is_date_in_session_period,
+    load_exam_schedule,
+)
 from core.semester_calendar import SemesterInfo, get_semester_info, get_winter_day_status, resolve_semester_dates
 from core.text_utils import normalize_classroom_query
 
@@ -324,6 +330,9 @@ class TimetableManager:
         if exam_data:
             is_session, exam_lessons = is_date_in_session_period(target_date, exam_data, group_number.upper(), spring_start)
         winter_status, winter_period = get_winter_day_status(target_date, group_number.upper(), spring_start=spring_start)
+        last_exam_date = get_group_last_exam_date(exam_data, group_number.upper())
+        if winter_status == "vacation" and last_exam_date and target_date <= last_exam_date:
+            winter_status = "session"
         is_vacation = winter_status == "vacation" and not exam_lessons
         if winter_status is not None:
             is_session = True
@@ -567,7 +576,17 @@ class TimetableManager:
         day_name = DAY_MAP[target_date.weekday()]
 
         lessons_for_day = []
-        if day_name and info.is_active:
+        spring_start = await self._get_spring_start_for(target_date)
+        exam_data = await self.get_exam_schedule()
+        is_session = False
+        if exam_data:
+            is_session, _ = is_date_in_session_period(target_date, exam_data, None, spring_start)
+        winter_status, _ = get_winter_day_status(target_date, None, spring_start=spring_start)
+        is_vacation = winter_status == "vacation"
+        if winter_status is not None:
+            is_session = True
+
+        if day_name and info.is_active and not is_session:
             all_classroom_lessons = self._classrooms_index.get(classroom_number, [])
             for lesson in all_classroom_lessons:
                 if lesson.get("day") == day_name:
@@ -578,6 +597,8 @@ class TimetableManager:
 
                     if is_every_week or is_odd_match or is_even_match:
                         lessons_for_day.append(lesson)
+        elif is_session:
+            lessons_for_day = get_classroom_exams_for_date(target_date, exam_data, classroom_number)
 
         return {
             "classroom": classroom_number,
@@ -586,6 +607,8 @@ class TimetableManager:
             "week_name": week_name,
             "week_key": week_key_num,
             "week_number": info.week_number,
+            "is_session_period": is_session,
+            "is_vacation_period": is_vacation and not lessons_for_day,
             "lessons": sorted(
                 lessons_for_day,
                 key=lambda x: x.get("start_time_raw", ""),

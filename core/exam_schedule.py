@@ -30,8 +30,9 @@ EXAM_CACHE_TTL_SECONDS = 30 * 86400
 
 _XLSX_LINK_RE = re.compile(r'href=["\'](https?://voenmeh\.ru/[^"\']+\.xlsx(?:\?[^"\']*)?)["\']', re.I)
 _DATE_RE = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
-_SINGLE_TEACHER = r"[А-ЯЁ][а-яё\-]+\s+[А-ЯЁ]\.[А-ЯЁ]\."
+_SINGLE_TEACHER = r"[А-ЯЁ][а-яё\-]+\s+(?:[А-ЯЁ]\.[А-ЯЁ]\.?|[А-ЯЁ][а-яё]+\s+[А-ЯЁ]\.)"
 _TEACHER_RE = re.compile(rf"({_SINGLE_TEACHER}(?:\s*[;,]\s*{_SINGLE_TEACHER})*)")
+_TRAILING_ROOM_RE = re.compile(r"\s+(\d{2,4}\*[а-яёa-z]?|\d{3}[а-яёa-z]?)$", re.I)
 _COL_RE = re.compile(r"^([A-Z]+)(\d+)$")
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 _REL_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -97,6 +98,11 @@ def parse_exam_cell_text(raw_text: str) -> tuple[str, str, str]:
     subject = cleaned[: match.start()].strip()
     teacher = re.sub(r"\s*[;,]\s*", ", ", match.group(1).strip())
     room = cleaned[match.end() :].strip()
+    if not room:
+        rm = _TRAILING_ROOM_RE.search(subject)
+        if rm:
+            room = rm.group(1).strip()
+            subject = subject[: rm.start()].strip()
     return subject, teacher, room
 
 
@@ -529,6 +535,91 @@ def get_teacher_exams_for_date(
     )
 
 
+def format_room_label(room: str, lang: str = "ru") -> str:
+    """Добавляет «ауд.» только к числовым номерам аудиторий, не дублируя КАБ./ВЦ/БЦ/СК."""
+    clean = str(room or "").strip()
+    if not clean:
+        return ""
+    if clean[0].isdigit():
+        prefix = {"en": "rm. ", "zh": "教室 "}.get(lang, "ауд. ")
+        return f"{prefix}{clean}"
+    return clean
+
+
+def _norm_room_strict(room: str) -> str:
+    return re.sub(r"\s+", " ", str(room or "").strip().lower()).replace("ё", "е")
+
+
+def get_classroom_exams_for_date(
+    target_date: date,
+    exam_data: dict[str, Any] | None,
+    classroom_name: str,
+) -> list[dict[str, Any]]:
+    """Возвращает экзамены в аудитории на target_date, сгруппированные по потоку."""
+    target_norm = _norm_room_strict(classroom_name)
+    if not target_norm or not isinstance(exam_data, dict):
+        return []
+    groups = exam_data.get("groups")
+    if not isinstance(groups, dict):
+        return []
+
+    target_iso = target_date.isoformat()
+    grouped: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for group_up, entry in groups.items():
+        for exam in (entry or {}).get("exams") or []:
+            if exam.get("date_iso") != target_iso:
+                continue
+            raw_room = str(exam.get("room") or "").strip()
+            if not raw_room:
+                continue
+            parts = [p for p in re.split(r"\s*[;,]\s*", raw_room) if p]
+            if target_norm != _norm_room_strict(raw_room) and not any(_norm_room_strict(p) == target_norm for p in parts):
+                continue
+            shift_raw = str(exam.get("shift") or "").strip()
+            subject = str(exam.get("subject") or "Экзамен")
+            teacher = str(exam.get("teacher") or "")
+            key = (shift_raw.lower(), subject, teacher)
+            item = grouped.setdefault(
+                key,
+                {
+                    "time": _format_exam_shift_time(shift_raw),
+                    "start_time_raw": "",
+                    "end_time_raw": "",
+                    "shift": shift_raw,
+                    "subject": subject,
+                    "type": "Экзамен",
+                    "room": raw_room,
+                    "teachers": teacher,
+                    "groups": [],
+                    "is_exam": True,
+                },
+            )
+            if group_up not in item["groups"]:
+                item["groups"].append(group_up)
+
+    for item in grouped.values():
+        item["groups"].sort()
+    return sorted(
+        grouped.values(),
+        key=lambda x: (_SHIFT_ORDER.get(str(x.get("shift") or "").lower(), 2), x["subject"]),
+    )
+
+
+def get_group_last_exam_date(
+    exam_data: dict[str, Any] | None,
+    group_name: str | None,
+) -> date | None:
+    """Возвращает дату последнего реального экзамена группы из расписания сессии."""
+    if not isinstance(exam_data, dict) or not group_name:
+        return None
+    groups = exam_data.get("groups")
+    if not isinstance(groups, dict):
+        return None
+    entry = groups.get(str(group_name).strip().upper())
+    dates = [d for ex in (entry or {}).get("exams") or [] if (d := _parse_iso_date(ex.get("date_iso"))) is not None]
+    return max(dates) if dates else None
+
+
 def plural_ru(count: int, one: str, few: str, many: str) -> str:
     """Выбирает правильную форму существительного для числа."""
     n = abs(count)
@@ -588,7 +679,7 @@ def compute_exams_hash(group_entry: dict[str, Any] | None) -> str:
     """Возвращает короткий стабильный хэш расписания экзаменов группы."""
     canonical = json.dumps(
         {
-            "render_version": 2,
+            "render_version": 3,
             "session_start": (group_entry or {}).get("session_start"),
             "session_end": (group_entry or {}).get("session_end"),
             "exams": (group_entry or {}).get("exams") or [],
@@ -707,7 +798,7 @@ def format_group_exam_schedule(
         if teacher_raw:
             details.append(html.escape(teacher_raw, quote=False))
         if room_raw:
-            details.append(f"ауд. <code>{html.escape(room_raw, quote=False)}</code>")
+            details.append(f"<code>{html.escape(format_room_label(room_raw, lang=lang), quote=False)}</code>")
         lines.append(f"  {' · '.join(details)}")
 
     lines.append("")
@@ -765,6 +856,7 @@ def build_exam_image_context(
                 "subject": subject,
                 "teacher": teacher,
                 "room": room,
+                "room_display": format_room_label(room, lang=lang),
             }
         )
 

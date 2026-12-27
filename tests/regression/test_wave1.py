@@ -118,7 +118,7 @@ def test_bot_username_cache():
     assert get_bot_username() == "bstu_timetable_bot"
     assert bot_mention() == "@bstu_timetable_bot"
     set_bot_username(None)
-    assert get_bot_username() == "voenmeh_bot"
+    assert get_bot_username() == "bstu_timetable_bot"
 
 
 def test_group_name_is_url_quoted():

@@ -175,6 +175,36 @@ class TestSendScheduleResult:
         result = q.answer.call_args[0][0][0]
         assert "Пар: 1" in result.description
         assert "Начало в 9:00." in result.description
+        btn_url = result.reply_markup.inline_keyboard[0][0].url
+        assert "?start=grp_" in btn_url
+
+    @pytest.mark.asyncio
+    async def test_exam_shift_description_locales(self, monkeypatch):
+        monkeypatch.setattr(ih.random, "random", lambda: 0.9)
+        exam_info = {
+            "date": date(2026, 12, 28),
+            "day_name": "Понедельник",
+            "lessons": [
+                {
+                    "time": "Утренняя смена",
+                    "start_time_raw": "",
+                    "shift": "утро",
+                    "subject": "ЭКОНОМИКА",
+                    "type": "Экзамен",
+                    "is_exam": True,
+                }
+            ],
+        }
+        for lang_code, expected in (
+            ("ru", "🎓 Экзаменов: 1 (Утренняя смена)"),
+            ("en-US", "🎓 Exams: 1 (Morning shift)"),
+            ("zh-Hans", "🎓 考试: 1 (上午场)"),
+        ):
+            q = _query("О735Б", lang=lang_code)
+            await _send_schedule_result(q, FakeManager({}, exam_info), "О735Б", date(2026, 12, 28))
+            result = q.answer.call_args[0][0][0]
+            assert result.description == expected
+            assert "Начало в Утренняя смена" not in result.description
 
     @pytest.mark.asyncio
     async def test_without_lessons(self, monkeypatch):

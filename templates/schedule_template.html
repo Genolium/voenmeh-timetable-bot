@@ -2616,7 +2616,7 @@
         <div class="exam-subject">{{ ex.subject }}</div>
         <div class="exam-meta">
           <div class="exam-teacher">{{ ex.teacher or '' }}</div>
-          <div class="exam-room">{% if ex.room %}ауд. {{ ex.room }}{% endif %}</div>
+          <div class="exam-room">{{ ex.room_display }}</div>
         </div>
       </article>
       {% endfor %}

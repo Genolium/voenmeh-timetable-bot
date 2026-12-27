@@ -147,6 +147,7 @@ class TestWave3WrappedEngineAndRenderer:
         assert "УЛК" in _infer_building("улк 401")
         assert "УЛК" in _infer_building("322*")
         assert _infer_building("спортзал") == "Спорткомплекс"
+        assert _infer_building("СК11") == "Спорткомплекс"
         assert _infer_building("дистанционно") == "Дистанционно"
         assert _infer_building("314") == "Главный корпус"
         assert _infer_building("гк 101") == "Главный корпус"
@@ -170,8 +171,16 @@ class TestWave3WrappedEngineAndRenderer:
 
         assert _room_building_tag("") is None
         assert _room_building_tag("дистанционно") is None
+        assert _room_building_tag("ВЦ 371") is None
+        assert _room_building_tag("СК11") is None
+        assert _room_building_tag("ТМП-2") is None
+        assert _room_building_tag("БЦ") is None
         assert _room_building_tag("322*") == "ulk"
         assert _room_building_tag("314") == "gk"
+        assert _room_building_tag("гк 101") == "gk"
+        from core.wrapped import _SLOT_ORDER
+
+        assert _SLOT_ORDER["20:05"] == 7
         assert _extract_start_time({"start_time_raw": "10:50"}) == "10:50"
         assert _extract_start_time({"time": "12:40-14:10"}) == "12:40"
         assert _extract_start_time({}) == ""
@@ -183,7 +192,8 @@ class TestWave3WrappedEngineAndRenderer:
         assert _choose_persona(200, 12.5, 0, 30, 70, early_9_lessons=8, late_pct=50)[0] == "🦇"
         assert _choose_persona(160, 10, 30, 20, 20, lab_lessons=48)[0] == "⚗️"
         assert _choose_persona(180, 11, 5, 20, 40, early_9_lessons=40, late_lessons=16)[0] == "🌅"
-        assert _choose_persona(180, 11, 5, 20, 40, campus_hops=32, campus_km=5.8)[0] == "🏃"
+        sprinter = _choose_persona(180, 11, 5, 20, 40, campus_hops=32, campus_km=5.8)
+        assert sprinter[0] == "🏃" and "км" not in sprinter[2]
         assert _choose_persona(180, 11, 5, 20, 40, saturday_lessons=16)[0] == "🗓"
         assert _choose_persona(160, 10, 5, 20, 40, free_weekdays=["Пт"], early_9_lessons=0)[0] == "🌿"
         assert _choose_persona(160, 10, 5, 50, 20, early_9_lessons=16)[0] == "🎧"
