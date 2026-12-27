@@ -45,6 +45,37 @@ async def calculate_semester_week_number(target_date: date, session_factory: Any
 # --- ОБЩИЕ ФОРМАТТЕРЫ ---
 
 
+def _format_lesson_time_label(lesson: dict[str, Any], lang: str) -> str:
+    if lesson.get("is_exam") and not lesson.get("start_time_raw"):
+        shift_low = str(lesson.get("shift") or "").strip().lower()
+        if lang == "en":
+            if shift_low == "утро":
+                return "Morning shift"
+            if shift_low == "вечер":
+                return "Evening shift"
+            return cast(str, transliterate(str(lesson.get("time") or "Exam"), "en"))
+        if lang == "zh":
+            if shift_low == "утро":
+                return "上午场"
+            if shift_low == "вечер":
+                return "下午场"
+            return cast(str, transliterate(str(lesson.get("time") or "考试"), "zh"))
+    return str(lesson.get("time", i18n.get("fmt_time_unknown", lang)))
+
+
+def _exam_shift_time_note(lessons: list[dict[str, Any]], lang: str) -> str:
+    if not any(lesson.get("is_exam") and not lesson.get("start_time_raw") for lesson in lessons):
+        return ""
+    note = {
+        "en": "⏰ <i>Confirm exact start time with your teacher or department (official schedule lists only the shift).</i>",
+        "zh": "⏰ <i>具体开考时间请向任课教师或教研室确认（官方课表仅标注场次）。</i>",
+    }.get(
+        lang,
+        "⏰ <i>Точное время начала уточняйте у преподавателя или на кафедре (в расписании вуза указана только смена).</i>",
+    )
+    return f"\n\n{note}"
+
+
 def format_schedule_text(day_info: dict, week_number: int | None = None, lang: str = "ru") -> str:
     """Форматирует расписание на день для группы."""
     if not day_info or "error" in day_info:
@@ -74,7 +105,7 @@ def format_schedule_text(day_info: dict, week_number: int | None = None, lang: s
 
     lesson_parts = []
     for lesson in lessons:
-        time_str = esc(lesson.get("time", i18n.get("fmt_time_unknown", lang)))
+        time_str = esc(_format_lesson_time_label(lesson, lang))
         subject_str = esc(transliterate(lesson.get("subject", i18n.get("fmt_subject_unknown", lang)), lang))
         type_str = _lesson_type_suffix(lesson, lang)
 
@@ -97,7 +128,7 @@ def format_schedule_text(day_info: dict, week_number: int | None = None, lang: s
         details_str = "\n" + " ".join(details_parts) if details_parts else ""
         lesson_parts.append(f"{lesson_header}{details_str}")
 
-    return header + "\n\n".join(lesson_parts)
+    return header + "\n\n".join(lesson_parts) + _exam_shift_time_note(lessons, lang)
 
 
 def _week_type_suffix(week_name: str, lang: str = "ru") -> str:
@@ -202,7 +233,7 @@ def format_teacher_schedule_text(schedule_info: dict, lang: str = "ru") -> str:
 
     lesson_parts = []
     for lesson in lessons:
-        time_str = esc(lesson.get("time", i18n.get("fmt_time_unknown", lang)))
+        time_str = esc(_format_lesson_time_label(lesson, lang))
         subject_str = esc(transliterate(lesson.get("subject", i18n.get("fmt_subject_unknown", lang)), lang))
         type_str = _lesson_type_suffix(lesson, lang)
         groups_list = lesson.get("groups", []) or []
@@ -233,7 +264,7 @@ def format_teacher_schedule_text(schedule_info: dict, lang: str = "ru") -> str:
         details_str = "\n" + " ".join(details_parts) if details_parts else ""
         lesson_parts.append(f"{lesson_header}{details_str}")
 
-    return header + "\n\n".join(lesson_parts)
+    return header + "\n\n".join(lesson_parts) + _exam_shift_time_note(lessons, lang)
 
 
 def format_classroom_schedule_text(schedule_info: dict, lang: str = "ru") -> str:
@@ -390,6 +421,9 @@ def generate_dynamic_header(lessons: list, target_date: date, lang: str = "ru") 
         return i18n.get("header_today_no_lessons", lang), ""
 
     if not is_today or not lessons:
+        return "", ""
+
+    if all(lesson.get("is_exam") and not lesson.get("start_time_raw") for lesson in lessons):
         return "", ""
 
     try:

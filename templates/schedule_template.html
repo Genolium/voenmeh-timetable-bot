@@ -2446,9 +2446,11 @@
     }
 
     body.mode-exams .badge-time {
-      font-family: 'Saira', sans-serif;
+      font-family: {{ font_family_header | safe }};
       font-weight: 700;
-      padding: 0 2.8rem 0.15rem;
+      font-size: 3.4rem;
+      padding: 0 2.6rem 0.15rem;
+      white-space: nowrap;
     }
 
     body.mode-exams .badge-text {
@@ -2608,7 +2610,7 @@
           </div>
           <div class="badge-first-lesson">
             <div class="badge-time">{{ ex.time_label }}</div>
-            <div class="badge-text">{{ ex.shift_label }}</div>
+            {% if ex.shift_label %}<div class="badge-text">{{ ex.shift_label }}</div>{% endif %}
           </div>
         </div>
         <div class="exam-subject">{{ ex.subject }}</div>
