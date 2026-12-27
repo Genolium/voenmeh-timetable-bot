@@ -290,7 +290,7 @@ def format_classroom_schedule_text(schedule_info: dict, lang: str = "ru") -> str
 
     lesson_parts = []
     for lesson in lessons:
-        time_str = esc(lesson.get("time", i18n.get("fmt_time_unknown", lang)))
+        time_str = esc(_format_lesson_time_label(lesson, lang))
         subject_str = esc(transliterate(lesson.get("subject", i18n.get("fmt_subject_unknown", lang)), lang))
         type_str = _lesson_type_suffix(lesson, lang)
         groups_list = lesson.get("groups", []) or []
@@ -317,7 +317,7 @@ def format_classroom_schedule_text(schedule_info: dict, lang: str = "ru") -> str
         details_str = "\n" + " ".join(details_parts) if details_parts else ""
         lesson_parts.append(f"{lesson_header}{details_str}")
 
-    return header + "\n\n".join(lesson_parts)
+    return header + "\n\n".join(lesson_parts) + _exam_shift_time_note(lessons, lang)
 
 
 def format_full_week_text(week_schedule: dict, week_name: str, lang: str = "ru") -> str:
@@ -403,7 +403,7 @@ def _format_room_badge(room_raw: Any, lang: str) -> str:
     if "кабинет" in lower and "не указан" in lower:
         return ""
     room_escaped = esc(transliterate(room, lang))
-    if "дист" in lower or "online" in lower:
+    if "дист" in lower or "online" in lower or not room[0].isdigit():
         return f" ({room_escaped})"
     prefix = {"en": "rm. ", "zh": "教室 "}.get(lang, "ауд. ")
     return f" ({prefix}{room_escaped})"

@@ -251,7 +251,9 @@ async def start_command_handler(message: Message, dialog_manager: DialogManager,
 
                             inviter_lang = await user_data_manager.get_user_language(inviter_id) or "ru"
                             if ref_count == 1:
-                                notify_txt = i18n.get("referral_reward_themes", lang=inviter_lang)
+                                from core.themes import PUBLIC_THEMES_COUNT
+
+                                notify_txt = i18n.get("referral_reward_themes", lang=inviter_lang, count=PUBLIC_THEMES_COUNT)
                                 markup_json = None
                             else:
                                 notify_txt = i18n.get("referral_reward_gost", lang=inviter_lang)

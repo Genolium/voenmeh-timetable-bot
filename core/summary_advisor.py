@@ -405,9 +405,24 @@ def build_morning_vibe(
     days_left = (min(upcoming) - target_date).days
     rem_count = len(upcoming)
     if lang == "en":
-        exam_part = f"🎓 Next exam in <b>{days_left} d.</b> · {rem_count} left"
+        if days_left == 0:
+            exam_part = f"🎓 Exam <b>today</b>! Good luck · {rem_count} left"
+        elif days_left == 1:
+            exam_part = f"🎓 Next exam <b>tomorrow</b> · {rem_count} left"
+        else:
+            exam_part = f"🎓 Next exam in <b>{days_left} d.</b> · {rem_count} left"
     elif lang == "zh":
-        exam_part = f"🎓 距离下次考试还有 <b>{days_left} 天</b> · 剩余 {rem_count} 场"
+        if days_left == 0:
+            exam_part = f"🎓 <b>今天</b>有考试！祝顺利 · 剩余 {rem_count} 场"
+        elif days_left == 1:
+            exam_part = f"🎓 下次考试在<b>明天</b> · 剩余 {rem_count} 场"
+        else:
+            exam_part = f"🎓 距离下次考试还有 <b>{days_left} 天</b> · 剩余 {rem_count} 场"
     else:
-        exam_part = f"🎓 До ближайшего экзамена: <b>{days_left} дн.</b> · осталось {rem_count}"
+        if days_left == 0:
+            exam_part = f"🎓 Экзамен <b>сегодня</b>! Ни пуха ни пера · осталось {rem_count}"
+        elif days_left == 1:
+            exam_part = f"🎓 Ближайший экзамен <b>завтра</b> · осталось {rem_count}"
+        else:
+            exam_part = f"🎓 До ближайшего экзамена: <b>{days_left} дн.</b> · осталось {rem_count}"
     return f"{vibe_line}\n{exam_part}"

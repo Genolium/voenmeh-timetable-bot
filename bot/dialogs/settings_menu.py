@@ -11,6 +11,7 @@ from core.event_tracker import track_event
 from core.i18n import i18n
 from core.themes import (
     DEFAULT_THEME,
+    PUBLIC_THEMES_COUNT,
     THEME_CATEGORIES,
     THEME_CATEGORY_BY_ID,
     get_secret_theme_unlock_hint,
@@ -121,7 +122,7 @@ async def get_settings_data(dialog_manager: DialogManager, **kwargs: Any) -> dic
         "zh_checked": "✅" if user_lang == "zh" else "",
         "languages": [("ru", _("lang_ru")), ("en", _("lang_en")), ("zh", _("lang_zh"))],
         # Theme dialog keys
-        "theme_gate_title": _("theme_gate_title"),
+        "theme_gate_title": _("theme_gate_title", count=PUBLIC_THEMES_COUNT),
         "theme_btn_check": _("theme_btn_check"),
         "theme_select_title": _("theme_select_title"),
         "theme_current_fmt": _("theme_current_fmt", current_theme=current_theme_name),

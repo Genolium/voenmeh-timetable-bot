@@ -54,6 +54,9 @@ from core.exam_schedule import (
     format_days_until,
     format_group_exam_schedule,
     format_human_date,
+    format_room_label,
+    get_classroom_exams_for_date,
+    get_group_last_exam_date,
     get_teacher_exams_for_date,
     is_date_in_session_period,
     load_exam_schedule,
@@ -143,6 +146,27 @@ class TestExamParsingHelpers:
             "Орлов Н.Ю., Шишкин А.А.",
             "406",
         )
+        # Full first name + trailing room before teacher without second dot (real prod rows)
+        assert parse_exam_cell_text("ЭМ ИСП.ЭЛЕМЕНТЫ Чернусь Петр П. 270*(фесто)") == (
+            "ЭМ ИСП.ЭЛЕМЕНТЫ",
+            "Чернусь Петр П.",
+            "270*(фесто)",
+        )
+        assert parse_exam_cell_text("ЭКЗАМЕН ПО МОДУЛЮ 469* Стукалова А.С") == (
+            "ЭКЗАМЕН ПО МОДУЛЮ",
+            "Стукалова А.С",
+            "469*",
+        )
+        assert parse_exam_cell_text("ТЕСТ БЕЗ АУД Иванов И.И.") == ("ТЕСТ БЕЗ АУД", "Иванов И.И.", "")
+
+        # format_room_label avoids duplicating prefix on КАБ./ВЦ/БЦ
+        assert format_room_label("") == ""
+        assert format_room_label("432*", "ru") == "ауд. 432*"
+        assert format_room_label("432*", "en") == "rm. 432*"
+        assert format_room_label("432*", "zh") == "教室 432*"
+        assert format_room_label("КАБ.10", "ru") == "КАБ.10"
+        assert format_room_label("ВЦ 282", "ru") == "ВЦ 282"
+        assert format_room_label("БЦ", "en") == "БЦ"
 
     def test_parse_xlsx_exam_bytes_variants(self):
         shared = [
@@ -431,6 +455,8 @@ class TestExamFetchCacheAndFormatting:
             ("Вечер", "смена"),
             ("День", "смена"),
         ]
+        assert ctx_ru3["exams"][0]["room_display"] == "ауд. 256*"
+        assert ctx_ru3["exams"][1]["room_display"] == ""
         assert all("10:00" not in e["time_label"] and "14:00" not in e["time_label"] for e in ctx_ru3["exams"])
 
         ctx_ru_empty_shift = build_exam_image_context(
@@ -1041,6 +1067,127 @@ class TestManagerAndSchedulerSession:
                 },
             }
         }
+        # Classroom exams lookup & strict * distinction
+        assert get_classroom_exams_for_date(date(2027, 1, 19), None, "ВЦ 371") == []
+        assert get_classroom_exams_for_date(date(2027, 1, 19), {"groups": {}}, "") == []
+        assert get_classroom_exams_for_date(date(2027, 1, 19), {"groups": "bad"}, "ВЦ 371") == []
+        room_exam_data = {
+            "groups": {
+                "О736Б": {
+                    "exams": [
+                        {
+                            "date_iso": "2027-01-19",
+                            "shift": "вечер",
+                            "subject": "БД",
+                            "teacher": "Петров П.П.",
+                            "room": "ВЦ 371",
+                        },
+                        {
+                            "date_iso": "2027-01-19",
+                            "shift": "утро",
+                            "subject": "СЕТИ",
+                            "teacher": "Иванов И.И.",
+                            "room": "ВЦ 371*; 406",
+                        },
+                        {
+                            "date_iso": "2027-01-15",
+                            "shift": "утро",
+                            "subject": "ДРУГОЙ ДЕНЬ",
+                            "teacher": "Иванов И.И.",
+                            "room": "ВЦ 371",
+                        },
+                        {
+                            "date_iso": "2027-01-19",
+                            "shift": "утро",
+                            "subject": "ПУСТАЯ АУД",
+                            "teacher": "Сидоров С.С.",
+                            "room": "",
+                        },
+                    ]
+                },
+                "О735Б": {
+                    "exams": [
+                        {
+                            "date_iso": "2027-01-19",
+                            "shift": "вечер",
+                            "subject": "БД",
+                            "teacher": "Петров П.П.",
+                            "room": "ВЦ 371",
+                        },
+                        {
+                            "date_iso": "2027-01-19",
+                            "shift": "вечер",
+                            "subject": "БД",
+                            "teacher": "Петров П.П.",
+                            "room": "ВЦ 371",
+                        },
+                    ]
+                },
+            }
+        }
+        r_plain = get_classroom_exams_for_date(date(2027, 1, 19), room_exam_data, "ВЦ 371")
+        assert len(r_plain) == 1 and r_plain[0]["groups"] == ["О735Б", "О736Б"]
+        r_star = get_classroom_exams_for_date(date(2027, 1, 19), room_exam_data, "ВЦ 371*")
+        assert len(r_star) == 1 and r_star[0]["subject"] == "СЕТИ"
+        assert get_classroom_exams_for_date(date(2027, 1, 19), room_exam_data, "999") == []
+
+        # get_group_last_exam_date edge cases
+        assert get_group_last_exam_date(None, "О735Б") is None
+        assert get_group_last_exam_date({"groups": "bad"}, "О735Б") is None
+        assert get_group_last_exam_date({"groups": {}}, "") is None
+        assert get_group_last_exam_date(room_exam_data, "О736Б") == date(2027, 1, 19)
+        assert get_group_last_exam_date(room_exam_data, "MISSING") is None
+
+        # TimetableManager classroom session/vacation + И437С gap between Jan 25 & Jan 28 exams
+        i437_exam_data = {
+            "default_session_start": "2026-12-28",
+            "groups": {
+                "И437С": {
+                    "session_start": "2026-12-28",
+                    "session_end": "2027-01-28",
+                    "exams": [
+                        {
+                            "date_iso": "2027-01-25",
+                            "shift": "утро",
+                            "subject": "СТАТ. РАДИОТЕХН",
+                            "teacher": "А А.А.",
+                            "room": "322*",
+                        },
+                        {
+                            "date_iso": "2027-01-28",
+                            "shift": "утро",
+                            "subject": "ВЫЧ.УСТР.И СИСТ",
+                            "teacher": "Б Б.Б.",
+                            "room": "322*",
+                        },
+                    ],
+                }
+            },
+        }
+        r_i437 = AsyncMock()
+        r_i437.get = AsyncMock(return_value=json.dumps(i437_exam_data).encode("utf-8"))
+        tm_i437 = TimetableManager(
+            {
+                "И437С": {"odd": {"Вторник": [{"subject": "СТАРАЯ ПАРА"}]}, "even": {}},
+                "__classrooms_index__": {
+                    "322*": [{"day": "Понедельник", "week_code": "0", "subject": "ОСЕНЬ", "start_time_raw": "09:00"}]
+                },
+            },
+            r_i437,
+        )
+        mid_gap = await tm_i437.get_schedule_for_day("И437С", target_date=date(2027, 1, 26))
+        assert mid_gap is not None and mid_gap["is_session_period"] is True and mid_gap["is_vacation_period"] is False
+        cls_exam = await tm_i437.get_classroom_schedule("322*", target_date=date(2027, 1, 25))
+        assert cls_exam is not None and cls_exam["is_session_period"] is True
+        assert [x["subject"] for x in cls_exam["lessons"]] == ["СТАТ. РАДИОТЕХН"]
+        cls_vac = await tm_i437.get_classroom_schedule("322*", target_date=date(2027, 2, 1))
+        assert cls_vac is not None and cls_vac["is_vacation_period"] is True and cls_vac["lessons"] == []
+
+        from bot.text_formatters import format_classroom_schedule_text
+
+        cls_txt = format_classroom_schedule_text(cls_exam, lang="ru")
+        assert "Утренняя смена" in cls_txt and "Точное время начала уточняйте" in cls_txt
+
         t_exams = get_teacher_exams_for_date(date(2027, 1, 19), teacher_exam_data, "Шишкин А.А.")
         assert len(t_exams) == 1
         assert t_exams[0]["groups"] == ["О735Б", "О736Б"]
