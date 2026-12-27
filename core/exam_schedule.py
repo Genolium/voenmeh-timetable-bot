@@ -35,8 +35,7 @@ _TEACHER_RE = re.compile(rf"({_SINGLE_TEACHER}(?:\s*[;,]\s*{_SINGLE_TEACHER})*)"
 _COL_RE = re.compile(r"^([A-Z]+)(\d+)$")
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 _REL_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
-_SHIFT_START_TIMES = {"утро": "10:00", "вечер": "14:00"}
-_SHIFT_END_TIMES = {"утро": "13:00", "вечер": "17:00"}
+_SHIFT_ORDER = {"утро": 0, "вечер": 1}
 _MONTHS_RU_GEN = {
     1: "января",
     2: "февраля",
@@ -392,6 +391,38 @@ async def refresh_exam_schedule(redis_client: Any) -> dict[str, Any] | None:
     return payload
 
 
+def _format_exam_shift_time(shift_raw: str) -> str:
+    """Форматирует смену экзамена для дневного расписания без выдуманных часов."""
+    shift_low = shift_raw.lower()
+    if shift_low == "утро":
+        return "Утренняя смена"
+    if shift_low == "вечер":
+        return "Вечерняя смена"
+    if shift_raw:
+        return shift_raw[:1].upper() + shift_raw[1:]
+    return "Экзамен"
+
+
+def _localize_shift_token(shift_raw: str, lang: str) -> str:
+    """Возвращает короткое обозначение смены в нужном языке."""
+    shift_low = shift_raw.lower()
+    if not shift_low:
+        return ""
+    if lang == "en":
+        if shift_low == "утро":
+            return "morning"
+        if shift_low == "вечер":
+            return "evening"
+        return cast(str, transliterate(shift_raw, "en"))
+    if lang == "zh":
+        if shift_low == "утро":
+            return "上午"
+        if shift_low == "вечер":
+            return "下午"
+        return cast(str, transliterate(shift_raw, "zh"))
+    return shift_low
+
+
 def is_date_in_session_period(
     target_date: date,
     exam_data: dict[str, Any] | None,
@@ -425,15 +456,12 @@ def is_date_in_session_period(
         if exam.get("date_iso") != target_iso:
             continue
         shift_raw = str(exam.get("shift") or "").strip()
-        shift_low = shift_raw.lower()
-        start_time = _SHIFT_START_TIMES.get(shift_low, "")
-        end_time = _SHIFT_END_TIMES.get(shift_low, "")
-        time_display = f"{start_time} ({shift_raw})" if start_time and shift_raw else (shift_raw or "Экзамен")
         exams_on_day.append(
             {
-                "time": time_display,
-                "start_time_raw": start_time,
-                "end_time_raw": end_time,
+                "time": _format_exam_shift_time(shift_raw),
+                "start_time_raw": "",
+                "end_time_raw": "",
+                "shift": shift_raw,
                 "subject": str(exam.get("subject") or "Экзамен"),
                 "type": "Экзамен",
                 "room": str(exam.get("room") or ""),
@@ -463,7 +491,7 @@ def get_teacher_exams_for_date(
         return []
 
     target_iso = target_date.isoformat()
-    grouped: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    grouped: dict[tuple[str, str, str], dict[str, Any]] = {}
     for group_up, entry in groups.items():
         for exam in (entry or {}).get("exams") or []:
             if exam.get("date_iso") != target_iso:
@@ -472,19 +500,16 @@ def get_teacher_exams_for_date(
             if not any(_norm_person(p) == target_norm for p in parts if p):
                 continue
             shift_raw = str(exam.get("shift") or "").strip()
-            shift_low = shift_raw.lower()
-            start_time = _SHIFT_START_TIMES.get(shift_low, "")
-            end_time = _SHIFT_END_TIMES.get(shift_low, "")
-            time_display = f"{start_time} ({shift_raw})" if start_time and shift_raw else (shift_raw or "Экзамен")
             subject = str(exam.get("subject") or "Экзамен")
             room = str(exam.get("room") or "")
-            key = (start_time, shift_raw, subject, room)
+            key = (shift_raw.lower(), subject, room)
             item = grouped.setdefault(
                 key,
                 {
-                    "time": time_display,
-                    "start_time_raw": start_time,
-                    "end_time_raw": end_time,
+                    "time": _format_exam_shift_time(shift_raw),
+                    "start_time_raw": "",
+                    "end_time_raw": "",
+                    "shift": shift_raw,
                     "subject": subject,
                     "type": "Экзамен",
                     "room": room,
@@ -498,7 +523,10 @@ def get_teacher_exams_for_date(
 
     for item in grouped.values():
         item["groups"].sort()
-    return sorted(grouped.values(), key=lambda x: (x["start_time_raw"], x["subject"]))
+    return sorted(
+        grouped.values(),
+        key=lambda x: (_SHIFT_ORDER.get(str(x.get("shift") or "").lower(), 2), x["subject"]),
+    )
 
 
 def plural_ru(count: int, one: str, few: str, many: str) -> str:
@@ -560,6 +588,7 @@ def compute_exams_hash(group_entry: dict[str, Any] | None) -> str:
     """Возвращает короткий стабильный хэш расписания экзаменов группы."""
     canonical = json.dumps(
         {
+            "render_version": 2,
             "session_start": (group_entry or {}).get("session_start"),
             "session_end": (group_entry or {}).get("session_end"),
             "exams": (group_entry or {}).get("exams") or [],
@@ -658,8 +687,8 @@ def format_group_exam_schedule(
         wd_suffix = f" ({wd_short})" if wd_short else ""
 
         shift_raw = str(exam.get("shift") or "").strip()
-        time_tok = _SHIFT_START_TIMES.get(shift_raw.lower(), "") or shift_raw
-        time_suffix = f", {html.escape(time_tok, quote=False)}" if time_tok else ""
+        shift_tok = _localize_shift_token(shift_raw, lang)
+        time_suffix = f", {html.escape(shift_tok, quote=False)}" if shift_tok else ""
 
         cnt_suffix = f" — <i>{format_days_until((d_obj - ref_date).days, lang=lang)}</i>" if d_obj else ""
         lines.append(f"• <b>{d_human}{wd_suffix}</b>{time_suffix}{cnt_suffix}")
@@ -682,6 +711,14 @@ def format_group_exam_schedule(
         lines.append(f"  {' · '.join(details)}")
 
     lines.append("")
+    time_note = {
+        "en": "⏰ <i>Confirm exact start time with your teacher or department (official schedule lists only the shift).</i>",
+        "zh": "⏰ <i>具体开考时间请向任课教师或教研室确认（官方课表仅标注场次）。</i>",
+    }.get(
+        lang,
+        "⏰ <i>Точное время начала уточняйте у преподавателя или на кафедре (в расписании вуза указана только смена).</i>",
+    )
+    lines.append(time_note)
     if start_human:
         lines.append(f"💡 <i>С {start_human} обычные пары в боте скроются — останутся только экзамены.</i>")
     if for_broadcast:
@@ -702,9 +739,14 @@ def build_exam_image_context(
     raw_exams = list((group_entry or {}).get("exams") or [])
     items: list[dict[str, str]] = []
     for exam in raw_exams:
-        shift_raw = str(exam.get("shift") or "").strip().lower()
-        time_label = _SHIFT_START_TIMES.get(shift_raw, "10:00")
-        shift_label = shift_raw if shift_raw in _SHIFT_START_TIMES else "экзамен"
+        shift_raw = str(exam.get("shift") or "").strip()
+        shift_tok = _localize_shift_token(shift_raw, lang)
+        if shift_tok:
+            time_label = shift_tok if lang == "zh" else shift_tok[:1].upper() + shift_tok[1:]
+            shift_label = {"en": "shift", "zh": "场次"}.get(lang, "смена")
+        else:
+            time_label = {"en": "Exam", "zh": "考试"}.get(lang, "Экзамен")
+            shift_label = ""
         weekday = str(exam.get("weekday") or "")
         subject = str(exam.get("subject") or "")
         teacher = str(exam.get("teacher") or "")

@@ -102,6 +102,24 @@ def _format_duration(minutes: int, lang: str) -> str:
     return f"{mins} мин"
 
 
+def _extract_exam_shifts_label(exam_items: list[dict[str, Any]], lang: str) -> str:
+    shifts: list[str] = []
+    for item in exam_items:
+        raw = str(item.get("shift") or "").strip().lower()
+        if raw and raw not in shifts:
+            shifts.append(raw)
+    if not shifts:
+        return ""
+    if lang == "en":
+        mapped = [{"утро": "morning", "вечер": "evening"}.get(s, s) for s in shifts]
+        return f"{', '.join(mapped)} shift"
+    if lang == "zh":
+        mapped = [{"утро": "上午", "вечер": "下午"}.get(s, s) for s in shifts]
+        return f"{'、'.join(mapped)}场"
+    prefix = "смена" if len(shifts) == 1 else "смены"
+    return f"{prefix}: {', '.join(shifts)}"
+
+
 def build_schedule_briefing(
     lessons: list[dict[str, Any]] | None,
     *,
@@ -114,13 +132,14 @@ def build_schedule_briefing(
         exam_stats = analyze_lessons_window(exam_items)
         cnt = len(exam_items)
         first_start = exam_stats["first_start"]
+        shift_label = "" if first_start else _extract_exam_shifts_label(exam_items, lang)
         if lang == "en":
             unit = "exam" if cnt == 1 else "exams"
-            time_part = f" · starts at {first_start}" if first_start else ""
+            time_part = f" · starts at {first_start}" if first_start else (f" · {shift_label}" if shift_label else "")
             tail = " <i>(good luck!)</i>" if user_type != "teacher" else ""
             return f"🎓 <b>{cnt} {unit}</b>{time_part}{tail}"
         if lang == "zh":
-            time_part = f" · {first_start} 开始" if first_start else ""
+            time_part = f" · {first_start} 开始" if first_start else (f" · {shift_label}" if shift_label else "")
             tail = " <i>(祝考试顺利！)</i>" if user_type != "teacher" else ""
             return f"🎓 <b>{cnt} 场考试</b>{time_part}{tail}"
         mod10, mod100 = cnt % 10, cnt % 100
@@ -129,7 +148,7 @@ def build_schedule_briefing(
             if mod10 == 1 and mod100 != 11
             else ("экзамена" if 2 <= mod10 <= 4 and not (12 <= mod100 <= 14) else "экзаменов")
         )
-        time_part = f" · начало в {first_start}" if first_start else ""
+        time_part = f" · начало в {first_start}" if first_start else (f" · {shift_label}" if shift_label else "")
         tail = " <i>(ни пуха ни пера!)</i>" if user_type != "teacher" else ""
         return f"🎓 <b>{cnt} {unit}</b>{time_part}{tail}"
 

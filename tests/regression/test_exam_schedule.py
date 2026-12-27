@@ -37,7 +37,12 @@ from bot.scheduler import (
     update_exam_schedule_job,
 )
 from bot.tasks import RetryAfter, _deliver_exam_photo, _ensure_exam_card_file, _send_exam_card, send_exam_card_task
-from bot.text_formatters import generate_dynamic_header, generate_reminder_text
+from bot.text_formatters import (
+    format_schedule_text,
+    format_teacher_schedule_text,
+    generate_dynamic_header,
+    generate_reminder_text,
+)
 from core.config import MOSCOW_TZ
 from core.event_tracker import classify_widget_feature
 from core.exam_schedule import (
@@ -421,6 +426,20 @@ class TestExamFetchCacheAndFormatting:
         assert ctx_ru3["compact_grid"] is False
         assert ctx_ru3["summary_count_label"] == "3 экзамена"
         assert ctx_ru3["session_period_label"] == "28 декабря — 30 января"
+        assert [(e["time_label"], e["shift_label"]) for e in ctx_ru3["exams"]] == [
+            ("Утро", "смена"),
+            ("Вечер", "смена"),
+            ("День", "смена"),
+        ]
+        assert all("10:00" not in e["time_label"] and "14:00" not in e["time_label"] for e in ctx_ru3["exams"])
+
+        ctx_ru_empty_shift = build_exam_image_context(
+            "О735Б",
+            {"exams": [{**entry_3["exams"][0], "shift": ""}]},
+            lang="ru",
+        )
+        assert ctx_ru_empty_shift["exams"][0]["time_label"] == "Экзамен"
+        assert ctx_ru_empty_shift["exams"][0]["shift_label"] == ""
 
         ctx_en1 = build_exam_image_context(
             "О735Б",
@@ -430,17 +449,39 @@ class TestExamFetchCacheAndFormatting:
         assert ctx_en1["summary_count_label"] == "1 exam"
         assert ctx_en1["compact_grid"] is True
         assert ctx_en1["session_period_label"] == ""
+        assert ctx_en1["exams"][0]["time_label"] == "Morning"
+        assert ctx_en1["exams"][0]["shift_label"] == "shift"
 
         ctx_en2 = build_exam_image_context(
             "О735Б",
-            {"exams": entry_3["exams"][:2]},
+            {"exams": entry_3["exams"]},
             lang="en",
         )
-        assert ctx_en2["show_summary"] is False
-        assert ctx_en2["summary_count_label"] == "2 exams"
+        assert ctx_en2["show_summary"] is True
+        assert ctx_en2["summary_count_label"] == "3 exams"
+        assert [(e["time_label"], e["shift_label"]) for e in ctx_en2["exams"]] == [
+            ("Morning", "shift"),
+            ("Evening", "shift"),
+            ("Den'", "shift"),
+        ]
+        ctx_en_pair = build_exam_image_context("О735Б", {"exams": entry_3["exams"][:2]}, lang="en")
+        assert ctx_en_pair["show_summary"] is False
+        assert ctx_en_pair["summary_count_label"] == "2 exams"
 
         ctx_zh = build_exam_image_context("О735Б", entry_3, lang="zh")
         assert ctx_zh["summary_count_label"] == "3 场考试"
+        assert [(e["time_label"], e["shift_label"]) for e in ctx_zh["exams"]][:2] == [
+            ("上午", "场次"),
+            ("下午", "场次"),
+        ]
+        assert ctx_zh["exams"][2]["shift_label"] == "场次"
+        ctx_zh_empty = build_exam_image_context(
+            "О735Б",
+            {"exams": [{**entry_3["exams"][0], "shift": ""}]},
+            lang="zh",
+        )
+        assert ctx_zh_empty["exams"][0]["time_label"] == "考试"
+        assert ctx_zh_empty["exams"][0]["shift_label"] == ""
 
     def test_is_date_in_session_and_formatting(self):
         assert is_date_in_session_period(date(2026, 12, 29), None, "О735Б", date(2027, 2, 9)) == (False, [])
@@ -475,6 +516,24 @@ class TestExamFetchCacheAndFormatting:
                             "teacher": "",
                             "room": "",
                         },
+                        {
+                            "date_iso": "2027-01-23",
+                            "date_label": "23.01.2027",
+                            "weekday": "Суббота",
+                            "shift": "вечер",
+                            "subject": "СЕТИ",
+                            "teacher": "",
+                            "room": "",
+                        },
+                        {
+                            "date_iso": "2027-01-24",
+                            "date_label": "24.01.2027",
+                            "weekday": "Воскресенье",
+                            "shift": "день",
+                            "subject": "ФИЛОСОФИЯ",
+                            "teacher": "",
+                            "room": "",
+                        },
                     ],
                 }
             },
@@ -482,7 +541,17 @@ class TestExamFetchCacheAndFormatting:
         assert is_date_in_session_period(date(2026, 12, 20), exam_data, "О735Б", date(2027, 2, 9)) == (False, [])
         assert is_date_in_session_period(date(2027, 1, 18), exam_data, "О735Б", date(2027, 2, 9)) == (True, [])
         in_sess, lessons = is_date_in_session_period(date(2027, 1, 19), exam_data, "О735Б", date(2027, 2, 9))
-        assert in_sess is True and len(lessons) == 1 and lessons[0]["start_time_raw"] == "10:00"
+        assert in_sess is True and len(lessons) == 1
+        assert lessons[0]["start_time_raw"] == ""
+        assert lessons[0]["end_time_raw"] == ""
+        assert lessons[0]["time"] == "Утренняя смена"
+        assert lessons[0]["shift"] == "утро"
+        _, empty_shift_lessons = is_date_in_session_period(date(2027, 1, 22), exam_data, "О735Б", date(2027, 2, 9))
+        assert empty_shift_lessons[0]["time"] == "Экзамен"
+        _, eve_lessons = is_date_in_session_period(date(2027, 1, 23), exam_data, "О735Б", date(2027, 2, 9))
+        assert eve_lessons[0]["time"] == "Вечерняя смена"
+        _, custom_lessons = is_date_in_session_period(date(2027, 1, 24), exam_data, "О735Б", date(2027, 2, 9))
+        assert custom_lessons[0]["time"] == "День"
         assert is_date_in_session_period(date(2027, 1, 10), exam_data, "Е132Б", date(2027, 2, 9)) == (True, [])
         assert is_date_in_session_period(date(2027, 2, 9), exam_data, "О735Б", date(2027, 2, 9)) == (False, [])
 
@@ -491,6 +560,9 @@ class TestExamFetchCacheAndFormatting:
         b_text = format_group_exam_schedule("О735Б", entry_o735b, for_broadcast=True, today=date(2027, 1, 19))
         assert "28 декабря — 30 января" in b_text
         assert "сегодня" in b_text
+        assert ", утро" in b_text and ", вечер" in b_text
+        assert "10:00" not in b_text and "14:00" not in b_text
+        assert "Точное время начала уточняйте" in b_text
         assert "Перешли расписание в чат О735Б" in b_text
 
         tmrw = format_group_exam_schedule("О735Б", entry_o735b, lang="ru", today=date(2027, 1, 18))
@@ -502,7 +574,14 @@ class TestExamFetchCacheAndFormatting:
 
         # en / zh countdown & no-date / invalid-date branch coverage
         for lng in ("en", "zh"):
-            format_group_exam_schedule("О735Б", entry_o735b, lang=lng, today=date(2027, 1, 19))
+            txt_today = format_group_exam_schedule("О735Б", entry_o735b, lang=lng, today=date(2027, 1, 19))
+            assert "10:00" not in txt_today and "14:00" not in txt_today
+            if lng == "en":
+                assert ", morning" in txt_today and ", evening" in txt_today
+                assert "Confirm exact start time" in txt_today
+            else:
+                assert ", 上午" in txt_today and ", 下午" in txt_today
+                assert "具体开考时间" in txt_today
             format_group_exam_schedule("О735Б", entry_o735b, lang=lng, today=date(2027, 1, 18))
             format_group_exam_schedule("О735Б", entry_o735b, lang=lng, today=date(2027, 1, 10))
             format_group_exam_schedule("О735Б", entry_o735b, lang=lng, today=date(2027, 2, 1))
@@ -856,7 +935,9 @@ class TestManagerAndSchedulerSession:
         sess_exam = await tm.get_schedule_for_day("О735Б", target_date=date(2027, 1, 19))
         assert sess_exam is not None and sess_exam["is_session_period"] is True
         assert sess_exam["lessons"][0]["subject"] == "ЭКЗАМЕН ЗИ"
-        assert sess_exam["lessons"][0]["end_time_raw"] == "13:00"
+        assert sess_exam["lessons"][0]["start_time_raw"] == ""
+        assert sess_exam["lessons"][0]["end_time_raw"] == ""
+        assert sess_exam["lessons"][0]["time"] == "Утренняя смена"
 
         t_sess = await tm.get_teacher_schedule("Иванов И.И.", target_date=date(2027, 1, 12))
         assert t_sess is not None and t_sess["is_session_period"] is True and t_sess["lessons"] == []
@@ -865,6 +946,8 @@ class TestManagerAndSchedulerSession:
         assert t_exam is not None and len(t_exam["lessons"]) == 1
         assert t_exam["lessons"][0]["is_exam"] is True
         assert t_exam["lessons"][0]["groups"] == ["О735Б"]
+        assert t_exam["lessons"][0]["start_time_raw"] == ""
+        assert t_exam["lessons"][0]["time"] == "Утренняя смена"
 
     @pytest.mark.asyncio
     async def test_scheduler_skips_empty_session_days_and_updates_exams(self):
@@ -961,21 +1044,118 @@ class TestManagerAndSchedulerSession:
         t_exams = get_teacher_exams_for_date(date(2027, 1, 19), teacher_exam_data, "Шишкин А.А.")
         assert len(t_exams) == 1
         assert t_exams[0]["groups"] == ["О735Б", "О736Б"]
-        assert t_exams[0]["end_time_raw"] == "13:00"
+        assert t_exams[0]["start_time_raw"] == ""
+        assert t_exams[0]["end_time_raw"] == ""
+        assert t_exams[0]["time"] == "Утренняя смена"
+
+        # Sorting puts morning before evening when a teacher has both shifts on one day
+        both_shifts_data = {
+            "groups": {
+                "О735Б": {
+                    "exams": [
+                        {
+                            "date_iso": "2027-01-19",
+                            "shift": "вечер",
+                            "subject": "АЛГЕБРА",
+                            "teacher": "Шишкин А.А.",
+                            "room": "101",
+                        },
+                        {
+                            "date_iso": "2027-01-19",
+                            "shift": "утро",
+                            "subject": "ЯДЕРКА",
+                            "teacher": "Шишкин А.А.",
+                            "room": "102",
+                        },
+                    ]
+                }
+            }
+        }
+        t_sorted = get_teacher_exams_for_date(date(2027, 1, 19), both_shifts_data, "Шишкин А.А.")
+        assert [item["shift"] for item in t_sorted] == ["утро", "вечер"]
 
         # 2. build_schedule_briefing for exam days across locales & roles
         ex1 = {"is_exam": True, "start_time_raw": "10:00", "end_time_raw": "13:00"}
         ex2 = {"is_exam": True, "start_time_raw": "14:00", "end_time_raw": "17:00"}
         ex_no_t = {"is_exam": True, "start_time_raw": "", "end_time_raw": ""}
+        ex_morn = {"is_exam": True, "start_time_raw": "", "end_time_raw": "", "shift": "утро"}
+        ex_eve = {"is_exam": True, "start_time_raw": "", "end_time_raw": "", "shift": "вечер"}
         assert "1 экзамен" in build_schedule_briefing([ex1], user_type="student", lang="ru")
         assert "ни пуха ни пера" in build_schedule_briefing([ex1, ex2], user_type="student", lang="ru")
         assert "5 экзаменов" in build_schedule_briefing([ex1] * 5, user_type="teacher", lang="ru")
         assert "начало" not in build_schedule_briefing([ex_no_t], user_type="teacher", lang="ru")
+        ru_morn = build_schedule_briefing([ex_morn], user_type="student", lang="ru")
+        assert "смена: утро" in ru_morn and "10:00" not in ru_morn and "начало в" not in ru_morn
+        ru_dup = build_schedule_briefing([ex_morn, ex_morn], user_type="student", lang="ru")
+        assert "смена: утро" in ru_dup
+        ru_mixed = build_schedule_briefing([ex_morn, ex_eve], user_type="student", lang="ru")
+        assert "смены: утро, вечер" in ru_mixed
         assert "1 exam" in build_schedule_briefing([ex1], user_type="student", lang="en")
         assert "2 exams" in build_schedule_briefing([ex1, ex2], user_type="teacher", lang="en")
         assert "starts at" not in build_schedule_briefing([ex_no_t], user_type="teacher", lang="en")
+        assert "morning shift" in build_schedule_briefing([ex_morn], user_type="student", lang="en")
+        assert "morning, evening shift" in build_schedule_briefing([ex_morn, ex_eve], user_type="teacher", lang="en")
         assert "1 场考试" in build_schedule_briefing([ex1], user_type="student", lang="zh")
         assert "开始" not in build_schedule_briefing([ex_no_t], user_type="teacher", lang="zh")
+        assert "上午场" in build_schedule_briefing([ex_morn], user_type="student", lang="zh")
+        assert "上午、下午场" in build_schedule_briefing([ex_morn, ex_eve], user_type="teacher", lang="zh")
+
+        # format_schedule_text & format_teacher_schedule_text with shift-only exams (no fake times)
+        shift_lessons = [
+            {
+                "subject": "ЭКОНОМИКА",
+                "type": "Экзамен",
+                "time": "Утренняя смена",
+                "start_time_raw": "",
+                "end_time_raw": "",
+                "shift": "утро",
+                "room": "432*",
+                "teachers": "Бондарева А.И.",
+                "groups": ["А441С"],
+                "is_exam": True,
+            },
+            {
+                "subject": "СЕТИ",
+                "type": "Экзамен",
+                "time": "Вечерняя смена",
+                "start_time_raw": "",
+                "end_time_raw": "",
+                "shift": "вечер",
+                "room": "101",
+                "teachers": "Иванов И.И.",
+                "groups": ["А441С"],
+                "is_exam": True,
+            },
+            {
+                "subject": "ФИЛОСОФИЯ",
+                "type": "Экзамен",
+                "time": "День",
+                "start_time_raw": "",
+                "end_time_raw": "",
+                "shift": "день",
+                "room": "",
+                "teachers": "",
+                "groups": ["А441С"],
+                "is_exam": True,
+            },
+        ]
+        day_info_base = {
+            "group": "А441С",
+            "teacher": "Бондарева А.И.",
+            "date": date(2026, 12, 28),
+            "week_name": "Четная",
+            "week_number": 18,
+            "lessons": shift_lessons,
+        }
+        st_ru = format_schedule_text(day_info_base, lang="ru")
+        assert "Утренняя смена" in st_ru and "Вечерняя смена" in st_ru and "День" in st_ru
+        assert "Точное время начала уточняйте" in st_ru and "10:00" not in st_ru and "14:00" not in st_ru
+        st_en = format_schedule_text(day_info_base, lang="en")
+        assert "Morning shift" in st_en and "Evening shift" in st_en and "Confirm exact start time" in st_en
+        st_zh = format_schedule_text(day_info_base, lang="zh")
+        assert "上午场" in st_zh and "下午场" in st_zh and "具体开考时间" in st_zh
+        tt_ru = format_teacher_schedule_text(day_info_base, lang="ru")
+        assert "Утренняя смена" in tt_ru and "Точное время начала уточняйте" in tt_ru and "10:00" not in tt_ru
 
         # 3. generate_reminder_text with reminder_type="exam"
         lesson_ex = {
@@ -1013,6 +1193,15 @@ class TestManagerAndSchedulerSession:
             hdr, bar = generate_dynamic_header([lesson_ex], date(2027, 1, 19), lang="ru")
             assert "10:00" in hdr and "0/1" in bar
 
+        # Shift-only exam returns ("", "") cleanly without logging errors
+        with (
+            patch("bot.text_formatters.datetime", _FakeDT),
+            patch("bot.text_formatters.logging") as mock_log,
+        ):
+            hdr_shift, bar_shift = generate_dynamic_header(shift_lessons, date(2027, 1, 19), lang="ru")
+            assert (hdr_shift, bar_shift) == ("", "")
+            mock_log.error.assert_not_called()
+
         # 4. minutely_reminders_checker dispatches "exam" reminders at 09:40 & skips invalid-time exams
         udm = AsyncMock()
         udm.get_users_for_lesson_reminders_with_type = AsyncMock(
@@ -1046,12 +1235,29 @@ class TestManagerAndSchedulerSession:
             assert mock_rem.send.call_count == 2
             assert all(c.args[2] == "exam" for c in mock_rem.send.call_args_list)
 
-        # Exam day with only invalid-time exam -> skipped cleanly
+        # End-to-end: is_date_in_session_period emits shift-only exams -> NO false 09:40 reminder
+        session_exam_data = {
+            "default_session_start": "2026-12-28",
+            "groups": {
+                "А441С": {
+                    "session_start": "2026-12-28",
+                    "session_end": "2027-01-30",
+                    "exams": [
+                        {
+                            "date_iso": "2027-01-19",
+                            "shift": "утро",
+                            "subject": "ЭКОНОМИКА",
+                            "teacher": "Бондарева А.И.",
+                            "room": "432*",
+                        }
+                    ],
+                }
+            },
+        }
+        _, real_exam_lessons = is_date_in_session_period(date(2027, 1, 19), session_exam_data, "А441С", date(2027, 2, 8))
         udm_only_bad = AsyncMock()
-        udm_only_bad.get_users_for_lesson_reminders_with_type = AsyncMock(return_value=[(101, "О735Б", 20, "ru", "student")])
-        tm.get_schedule_for_day = AsyncMock(
-            return_value={"error": None, "lessons": [{"subject": "X", "start_time_raw": "", "is_exam": True}]}
-        )
+        udm_only_bad.get_users_for_lesson_reminders_with_type = AsyncMock(return_value=[(101, "А441С", 20, "ru", "student")])
+        tm.get_schedule_for_day = AsyncMock(return_value={"error": None, "lessons": real_exam_lessons})
         with (
             patch("bot.scheduler._safe_group_chat_rows", new=AsyncMock(return_value=[])),
             patch("bot.scheduler.datetime", _FakeDT),
