@@ -10,7 +10,7 @@ from core.i18n import i18n
 from core.text_utils import normalize_group_name
 
 _BOT_USERNAME: str | None = None
-_FALLBACK_USERNAME = "voenmeh_bot"
+_FALLBACK_USERNAME = "bstu_timetable_bot"
 GROUP_DEEPLINK_PREFIX = "grp_"
 REFERRAL_DEEPLINK_PREFIX = "ref_"
 WRAPPED_DEEPLINK_PREFIX = "wrap_"

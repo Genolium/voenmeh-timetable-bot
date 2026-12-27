@@ -109,11 +109,32 @@ class TestModuleHelpers:
         assert get_redis_client(decode_responses=True) is sentinel
 
     def test_get_worker_bot(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from core import bot_identity
+
         fake = object()
         monkeypatch.setattr(tasks, "_worker_bot", None)
         monkeypatch.setattr(tasks, "AiohttpSession", MagicMock())
         monkeypatch.setattr(tasks, "Bot", MagicMock(return_value=fake))
+        bot_identity.set_bot_username(None)
         assert asyncio.run(get_worker_bot()) is fake
+
+        fake_with_me = MagicMock()
+        fake_with_me.get_me = AsyncMock(return_value=SimpleNamespace(username="live_bot"))
+        monkeypatch.setattr(tasks, "_worker_bot", None)
+        monkeypatch.setattr(tasks, "Bot", MagicMock(return_value=fake_with_me))
+        bot_identity.set_bot_username(None)
+        assert asyncio.run(get_worker_bot()) is fake_with_me
+        assert bot_identity.get_bot_username() == "live_bot"
+
+        fake_cached = MagicMock()
+        fake_cached.get_me = AsyncMock()
+        monkeypatch.setattr(tasks, "_worker_bot", None)
+        monkeypatch.setattr(tasks, "Bot", MagicMock(return_value=fake_cached))
+        assert asyncio.run(get_worker_bot()) is fake_cached
+        fake_cached.get_me.assert_not_awaited()
+        bot_identity.set_bot_username(None)
 
     def test_shutdown_telemetry(self):
         _shutdown_telemetry()  # must not raise

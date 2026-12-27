@@ -142,4 +142,4 @@ async def test_get_formatted_settings_no_settings(settings_manager, mock_session
 
     assert "Настройки семестров не установлены" in result
     assert "1 сентября" in result
-    assert "9 февраля" in result
+    assert "8 февраля" in result

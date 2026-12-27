@@ -142,13 +142,15 @@ class TestStartReferralAttributionAndThemeUnlock:
         msg = AsyncMock()
         msg.from_user = SimpleNamespace(id=500, username="newbie", language_code="ru")
 
-        # 1st referral -> notifies inviter of 27 themes unlocked & sends invitee to 1-click group confirm
+        # 1st referral -> notifies inviter of all public themes unlocked & sends invitee to 1-click group confirm
+        from core.themes import PUBLIC_THEMES_COUNT
+
         payload = encode_referral_deeplink_payload(100, "О735Б")
         udm.record_referral = AsyncMock(return_value=1)
         with patch("bot.tasks.send_message_task") as mock_send:
             await start_command_handler(msg, dm, CommandObject(prefix="/", command="start", args=payload))
             mock_send.send.assert_called_once()
-            assert "27" in mock_send.send.call_args.args[1]
+            assert str(PUBLIC_THEMES_COUNT) in mock_send.send.call_args.args[1]
 
         # 2nd referral -> no milestone notification
         udm.record_referral = AsyncMock(return_value=2)
@@ -286,8 +288,14 @@ class TestDialogsHubChecklistAndSchedulerDrip:
             patch("bot.scheduler._fetch_window_weather", new=AsyncMock(return_value=None)),
             patch("bot.scheduler.send_message_task") as mock_send,
         ):
+            from core.i18n import i18n
+            from core.themes import PUBLIC_THEMES_COUNT
+
             await evening_broadcast(udm, tm)
-            assert "27 тем" in mock_send.send.call_args.args[1]
+            assert f"{PUBLIC_THEMES_COUNT} тем" in mock_send.send.call_args.args[1]
+            for lng in ("ru", "en", "zh"):
+                assert "84%" not in i18n.get("drip_day4_themes", lang=lng, count=PUBLIC_THEMES_COUNT)
+                assert str(PUBLIC_THEMES_COUNT) in i18n.get("drip_day4_themes", lang=lng, count=PUBLIC_THEMES_COUNT)
 
         # onboarding_drip_job branches
         assert await onboarding_drip_job(SimpleNamespace()) == 0

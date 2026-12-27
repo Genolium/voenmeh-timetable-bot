@@ -15,8 +15,8 @@ from aiogram.types import (
 )
 from rapidfuzz import process
 
-from bot.text_formatters import esc, format_schedule_text, format_teacher_schedule_text
-from core.bot_identity import bot_mention, get_bot_username
+from bot.text_formatters import _format_lesson_time_label, esc, format_schedule_text, format_teacher_schedule_text
+from core.bot_identity import bot_mention, build_group_deeplink, get_bot_username
 from core.config import MOSCOW_TZ
 from core.i18n import i18n
 from core.manager import TimetableManager
@@ -259,6 +259,20 @@ async def inline_query_handler(query: InlineQuery, manager: TimetableManager) ->
     await _safe_answer(query, [result], cache_time=10, is_personal=True)
 
 
+def _format_inline_description(lessons: list[dict[str, Any]], lang: str) -> str:
+    if not lessons:
+        return _tr(lang, "inline_no_lessons")
+    if any(lesson.get("is_exam") and not lesson.get("start_time_raw") for lesson in lessons):
+        first_label = _format_lesson_time_label(lessons[0], lang)
+        if lang == "en":
+            return f"🎓 Exams: {len(lessons)} ({first_label})"
+        if lang == "zh":
+            return f"🎓 考试: {len(lessons)} ({first_label})"
+        return f"🎓 Экзаменов: {len(lessons)} ({first_label})"
+    first_lesson_time = str(lessons[0].get("time") or "").replace("–", "-").split("-")[0].strip()
+    return _tr(lang, "inline_lessons_count", count=len(lessons), time=first_lesson_time)
+
+
 async def _send_schedule_result(
     query: InlineQuery,
     manager: TimetableManager,
@@ -279,12 +293,7 @@ async def _send_schedule_result(
         day=schedule_info.get("day_name", ""),
     )
 
-    if schedule_info.get("lessons"):
-        num_lessons = len(schedule_info["lessons"])
-        first_lesson_time = str(schedule_info["lessons"][0].get("time") or "").replace("–", "-").split("-")[0].strip()
-        result_description = _tr(lang, "inline_lessons_count", count=num_lessons, time=first_lesson_time)
-    else:
-        result_description = _tr(lang, "inline_no_lessons")
+    result_description = _format_inline_description(schedule_info.get("lessons") or [], lang)
     formatted_text = format_schedule_text(schedule_info, lang=lang)
 
     # Добавляем рекламу канала в 20% случаев
@@ -295,11 +304,7 @@ async def _send_schedule_result(
     open_btn_label = {"ru": "📅 Открыть в боте", "en": "📅 Open in bot", "zh": "📅 在机器人中打开"}.get(
         lang, "📅 Открыть в боте"
     )
-    deep_link = (
-        f"https://t.me/{uname}?start=group_{group_name}"
-        if uname and re.fullmatch(r"[A-Za-z0-9_-]{1,50}", group_name)
-        else f"https://t.me/{uname}"
-    )
+    deep_link = build_group_deeplink(group_name, username=uname)
     reply_markup = (
         InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=open_btn_label, url=deep_link)]]) if uname else None
     )
@@ -338,16 +343,7 @@ async def _send_teacher_result(
         return
 
     lessons = schedule_info.get("lessons") or []
-    result_description = (
-        _tr(
-            lang,
-            "inline_lessons_count",
-            count=len(lessons),
-            time=str(lessons[0].get("time") or "").replace("–", "-").split("-")[0].strip(),
-        )
-        if lessons
-        else _tr(lang, "inline_no_lessons")
-    )
+    result_description = _format_inline_description(lessons, lang)
     formatted_text = format_teacher_schedule_text(schedule_info, lang=lang)
     uname = get_bot_username()
     open_btn_label = {"ru": "📅 Открыть в боте", "en": "📅 Open in bot", "zh": "📅 在机器人中打开"}.get(

@@ -338,6 +338,14 @@ async def get_worker_bot() -> Bot:
             Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode="HTML"), session=session)
         )
         _worker_bot_loop = current_loop
+        from core.bot_identity import has_cached_bot_username, set_bot_username
+
+        if not has_cached_bot_username():
+            try:
+                me = await _worker_bot.get_me()
+                set_bot_username(getattr(me, "username", None))
+            except Exception:
+                pass
 
     return _worker_bot
 

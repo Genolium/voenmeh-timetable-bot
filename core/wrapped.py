@@ -21,6 +21,7 @@ _SLOT_ORDER: dict[str, int] = {
     "14:55": 4,
     "16:45": 5,
     "18:30": 6,
+    "20:05": 7,
     "20:20": 7,
 }
 _DAYS_ORDER: tuple[tuple[str, str], ...] = (
@@ -92,7 +93,7 @@ def _infer_building(room: str) -> str:
         return "УЛК, 1-я Красноармейская, 13"
     if "дист" in low or "онлайн" in low:
         return "Дистанционно"
-    if "спорт" in low:
+    if "спорт" in low or low.startswith("ск"):
         return "Спорткомплекс"
     if "глав" in low or "гк" in low or low[0].isdigit():
         return "Главный корпус"
@@ -106,7 +107,9 @@ def _room_building_tag(room: str) -> str | None:
         return None
     if "*" in room or "улк" in low:
         return "ulk"
-    return "gk"
+    if "гк" in low or "глав" in low or low[0].isdigit():
+        return "gk"
+    return None
 
 
 def _extract_start_time(lesson: dict[str, Any]) -> str:
@@ -211,7 +214,7 @@ def _choose_persona(
         return (
             "🏃",
             "Спринтер кампуса",
-            f"{campus_hops} {_plural_hops(campus_hops)} ГК ↔ УЛК — около {campus_km} км за семестр",
+            f"{campus_hops} {_plural_hops(campus_hops)} между ГК и УЛК за семестр",
         )
     if saturday_lessons >= 16:
         return "🗓", "Субботний самурай", f"{saturday_lessons} пар по субботам, пока остальные спали"
@@ -388,7 +391,7 @@ def _build_telemetry_cards(
             {
                 "label": "ГК ↔ УЛК",
                 "value": str(campus_hops),
-                "sub": f"~{campus_km} км бегом",
+                "sub": f"{_plural_hops(campus_hops)} за семестр",
                 "accent": "1" if campus_hops >= 24 else "",
             }
         )
@@ -511,7 +514,7 @@ def _build_poster_pillars(
         first = {
             "label": "Перебежек ГК–УЛК",
             "value": str(campus_hops),
-            "detail": f"около {_fmt_ru_float(campus_km)} км пешком",
+            "detail": "переходов между корпусами",
             "accent": True,
         }
     elif early_9_lessons == 0 and total_lessons > 0:
@@ -573,7 +576,7 @@ def _build_poster_pillars(
         third = {
             "label": "Перебежек ГК–УЛК",
             "value": str(campus_hops),
-            "detail": f"около {_fmt_ru_float(campus_km)} км пешком",
+            "detail": "переходов между корпусами",
             "accent": False,
         }
     elif kind != "rank" and workload_rank > 0:

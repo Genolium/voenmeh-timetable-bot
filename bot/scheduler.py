@@ -314,7 +314,9 @@ async def evening_broadcast(user_data_manager: UserDataManager, timetable_manage
             if not show_gost_promo and await _should_show_theme_teaser(
                 timetable_manager, user_data_manager, user_id, user_type
             ):
-                theme_teaser = f"\n\n{i18n.get('evening_theme_teaser', lang or 'ru')}"
+                from core.themes import PUBLIC_THEMES_COUNT
+
+                theme_teaser = f"\n\n{i18n.get('evening_theme_teaser', lang or 'ru', count=PUBLIC_THEMES_COUNT)}"
             footer = (
                 "\n\n<tg-spoiler><i>Настроить рассылку чата: /group</i></tg-spoiler>"
                 if user_id < 0
@@ -1130,7 +1132,9 @@ async def onboarding_drip_job(user_data_manager: UserDataManager) -> int:
             continue
         for uid, _grp, lang in targets:
             try:
-                text = i18n.get(msg_key, lang or "ru")
+                from core.themes import PUBLIC_THEMES_COUNT
+
+                text = i18n.get(msg_key, lang or "ru", count=PUBLIC_THEMES_COUNT)
                 await asyncio.to_thread(send_message_task.send, uid, text)
                 await user_data_manager.set_user_drip_stage(uid, target_stage)
                 sent_total += 1

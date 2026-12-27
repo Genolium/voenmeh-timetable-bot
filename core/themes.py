@@ -340,6 +340,8 @@ THEMES: tuple[ThemeMeta, ...] = (
 )
 
 THEME_BY_ID: Dict[str, ThemeMeta] = {t.id: t for t in THEMES}
+TOTAL_THEMES_COUNT: int = len(THEMES)
+PUBLIC_THEMES_COUNT: int = sum(1 for t in THEMES if not t.is_secret)
 
 THEME_OF_WEEK_ROTATION: tuple[str, ...] = (
     "winter",
